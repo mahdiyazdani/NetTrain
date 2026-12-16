@@ -19,6 +19,14 @@ static class UT {
     Eq("rate idle", Fmt.Rate(0), "0 KB/s");
     Eq("rate KB", Fmt.Rate(3 * 1024), "3 KB/s");
     Eq("rate MB", Fmt.Rate(32.2 * 1024 * 1024), "32.2 MB/s");
+    Func<string, string, PublicIp.Info> ip = (a, c) => new PublicIp.Info { Ip = a, Country = c };
+    Eq("ip: same block is quiet", PublicIp.IsBigChange(ip("94.156.65.86", "DE"), ip("94.156.65.71", "DE")), false);
+    Eq("ip: same /16 is quiet", PublicIp.IsBigChange(ip("94.156.65.86", "DE"), ip("94.156.12.3", "DE")), false);
+    Eq("ip: new network notifies", PublicIp.IsBigChange(ip("94.156.65.86", "DE"), ip("185.220.101.4", "DE")), true);
+    Eq("ip: new country notifies", PublicIp.IsBigChange(ip("94.156.65.86", "DE"), ip("94.156.65.71", "NL")), true);
+    Eq("ip: v4 to v6 same country is quiet", PublicIp.IsBigChange(ip("94.156.65.86", "DE"), ip("2a02:8109:9c40::1", "DE")), false);
+    Eq("ip: v6 prefix change notifies", PublicIp.IsBigChange(ip("2a02:8109:9c40::1", "DE"), ip("2a01:4f8:1::2", "DE")), true);
+    Eq("ip: first lookup is quiet", PublicIp.IsBigChange(null, ip("94.156.65.86", "DE")), false);
     var dir = Path.Combine(Path.GetTempPath(), "ns-ut-" + Guid.NewGuid()); Settings.FolderOverride = dir; // never touches real settings
     var s = new Settings(); s.TripAllow.Add(@"C:\a.exe"); s.TripNetworks.Add("net:Home"); s.AutoTether=false; s.SavedOutbound.Add(new SavedAction{Profile=2,Action=1}); s.Save();
     var l = Settings.Load();
