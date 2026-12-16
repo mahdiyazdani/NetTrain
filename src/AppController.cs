@@ -1,0 +1,652 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 Mahdi Yazdani
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+
+namespace NetTrain
+{
+    class AppEntry
+    {
+        public string Path;
+        public string Name;
+        public bool Running;
+        public bool Protected;   // Windows system process: can't be "always blocked"
+        public bool HasNet;      // has open sockets right now
+        public long Bytes;       // usage in the selected period (Down + Up)
+        public long Down, Up;    // downloaded / uploaded in the selected period
+        public double DownRate, UpRate; // smoothed live speed, bytes per second
+        public List<int> Pids = new List<int>();
+    }
+
+    // All state and logic; the UI only reads from here and calls these methods.
+    class AppController
+    {
+        static readonly StringComparer Cmp = StringComparer.OrdinalIgnoreCase;
+
+        public Settings S;
+        public HashSet<string> AlwaysBlocked = Firewall.NewSet();
+        public HashSet<string> TripAllow = Firewall.NewSet();
+        HashSet<string> tripBlocked = Firewall.NewSet();
+        HashSet<string> tripBlockedPkgs = Firewall.NewSet();
+        HashSet<string> scannedPkgs = Firewall.NewSet(); // Store apps that had their own allow rule at the last scan
+        int lastRuleCount = -1;
+        public List<string> BroadAllowRules = new List<string>(); // rules that let any app out; Trip Mode can't override them
+
+        public Dictionary<string, AppEntry> Apps = new Dictionary<string, AppEntry>(Cmp);
+        public List<Networks.Info> CurrentNets = new List<Networks.Info>();
+        public Usage Usage = new Usage();
+        public Period Period = Period.Session;
+
+        readonly Dictionary<int, string> pathCache = new Dictionary<int, string>();
+        HashSet<int> prevLive = new HashSet<int>();
+        readonly Dictionary<string, string> nameCache = new Dictionary<string, string>(Cmp);
+        static readonly string selfPath = Application.ExecutablePath;
+
+        // Live speeds: smoothed per app so the numbers glide instead of jumping with each ETW flush.
+        readonly Dictionary<string, double[]> rates = new Dictionary<string, double[]>(Cmp);
+        readonly Stopwatch rateClock = Stopwatch.StartNew();
+        double lastRateTime;
+        const double RateSmoothing = 1.2; // seconds
+
+        string lastNetSignature;
+        bool suppressAuto; // user turned Trip Mode off by hand while on a remembered network
+
+        public void Init()
+        {
+            S = Settings.Load();
+            Usage.Load();
+            TripAllow = new HashSet<string>(S.TripAllow, Cmp);
+
+            var state = Firewall.ReadState();
+            AlwaysBlocked = state.Blocked;
+            tripBlocked = state.TripBlocked;
+            tripBlockedPkgs = state.TripBlockedPackages;
+
+            if (S.TripMode)
+            {
+                // Re-apply so the firewall matches the saved state (safe to repeat).
+                Firewall.EnableTripMode(S, TripAllow);
+                PreBlock();
+            }
+            else if (state.TripAllowed.Count > 0 || state.TripBlocked.Count > 0 || state.TripBlockedPackages.Count > 0 || S.SavedOutbound.Count > 0)
+            {
+                // Leftovers from a crash while Trip Mode was being switched off.
+                Firewall.DisableTripMode(S);
+                tripBlocked.Clear();
+                tripBlockedPkgs.Clear();
+                S.Save();
+            }
+        }
+
+        // ---------- blocked-attempt flashing ----------
+
+        public event Action<string> BlockedAttempt; // app path; raised on the UI thread
+        SynchronizationContext uiContext;
+        bool watching;
+
+        // Watches for blocked attempts only while the switch is on and the setting allows it.
+        public void UpdateBlockWatch()
+        {
+            if (uiContext == null) uiContext = SynchronizationContext.Current;
+            bool want = S.TripMode && S.FlashBlocked;
+            if (want == watching) return;
+            watching = want;
+            var settings = S;
+            ThreadPool.QueueUserWorkItem(_ =>
+            {
+                try
+                {
+                    if (want)
+                    {
+                        BlockWatch.EnableAudit(settings);
+                        BlockWatch.Start(OnBlockedPid);
+                    }
+                    else
+                    {
+                        BlockWatch.Stop();
+                        BlockWatch.RestoreAudit(settings);
+                    }
+                }
+                catch
+                {
+                }
+            });
+        }
+
+        void OnBlockedPid(int pid) // event log thread
+        {
+            var ui = uiContext;
+            if (ui == null) return;
+            ui.Post(_ =>
+            {
+                if (!S.TripMode) return;
+                string path = PathFor(pid);
+                if (path == null || IsProtected(path)) return; // Windows services retry constantly; don't flash for them
+                if (BlockedAttempt != null) BlockedAttempt(path);
+            }, null);
+        }
+
+        public void Shutdown()
+        {
+            if (watching)
+            {
+                watching = false;
+                try { BlockWatch.Stop(); BlockWatch.RestoreAudit(S); } catch { }
+            }
+            Traffic.Stop();
+            Usage.Save();
+        }
+
+        // While the switch is busy, the UI shows where it's going rather than where it was.
+        public bool Busy { get; private set; }
+        bool pendingOn;
+        public bool ShownTripMode { get { return Busy ? pendingOn : S.TripMode; } }
+
+        public bool IsAllowed(AppEntry a)
+        {
+            if (AlwaysBlocked.Contains(a.Path)) return false;
+            if (ShownTripMode && !TripAllow.Contains(a.Path)) return false;
+            return true;
+        }
+
+        // ---------- refresh ----------
+
+        public void Refresh()
+        {
+            var stats = NetTables.Snapshot();
+            var apps = new Dictionary<string, AppEntry>(Cmp);
+            var live = new HashSet<int>();
+
+            foreach (var p in Process.GetProcesses())
+            {
+                int pid = p.Id;
+                p.Dispose();
+                live.Add(pid);
+                string path = PathFor(pid);
+                if (path == null) continue;
+
+                AppEntry e = Entry(apps, path, true);
+                e.Pids.Add(pid);
+                NetTables.PidStats s;
+                if (stats.TryGetValue(pid, out s) && (s.Tcp + s.Udp + s.Listen) > 0) e.HasNet = true;
+            }
+
+            // Bytes since the last tick. Processes that exited since then are still in the cache.
+            var tick = new Dictionary<string, long[]>(Cmp);
+            foreach (var kv in Traffic.DrainSplit())
+            {
+                string path = PathFor(kv.Key);
+                if (path == null) continue;
+                Usage.Add(path, kv.Value[0], kv.Value[1]);
+                long[] t;
+                if (!tick.TryGetValue(path, out t)) { t = new long[2]; tick[path] = t; }
+                t[0] += kv.Value[0];
+                t[1] += kv.Value[1];
+            }
+            UpdateRates(tick);
+
+            foreach (int pid in pathCache.Keys.ToList())
+                if (!live.Contains(pid) && !prevLive.Contains(pid)) pathCache.Remove(pid);
+            prevLive = live;
+
+            var usage = Usage.For(Period);
+            foreach (string path in AlwaysBlocked.Concat(TripAllow).Concat(S.ExtraApps).Concat(usage.Keys))
+                Entry(apps, path, false);
+            foreach (var a in apps.Values)
+            {
+                Amount am;
+                if (usage.TryGetValue(a.Path, out am)) { a.Down = am.Down; a.Up = am.Up; a.Bytes = am.Total; }
+                double[] r;
+                if (rates.TryGetValue(a.Path, out r)) { a.DownRate = r[0]; a.UpRate = r[1]; }
+            }
+            Apps = apps;
+
+            // A forgotten app shows up again once it uses the network again.
+            if (S.Hidden.Count > 0 && S.Hidden.RemoveAll(p => Usage.HasAny(p)) > 0) S.Save();
+
+            CarryOverUpdatedApps();
+            if (S.TripMode) EnforceTrip();
+        }
+
+        void UpdateRates(Dictionary<string, long[]> tick)
+        {
+            double now = rateClock.Elapsed.TotalSeconds;
+            double dt = now - lastRateTime;
+            lastRateTime = now;
+            if (dt <= 0.05 || dt > 10) return; // first call, or the PC was asleep
+            double alpha = 1 - Math.Exp(-dt / RateSmoothing);
+
+            foreach (var kv in tick)
+                if (!rates.ContainsKey(kv.Key)) rates[kv.Key] = new double[2];
+            foreach (string path in rates.Keys.ToList())
+            {
+                long[] t;
+                tick.TryGetValue(path, out t);
+                var r = rates[path];
+                for (int i = 0; i < 2; i++)
+                {
+                    double inst = t == null ? 0 : t[i] / dt;
+                    r[i] += (inst - r[i]) * alpha;
+                    if (r[i] < 16) r[i] = 0; // settle to a clean zero
+                }
+                if (r[0] == 0 && r[1] == 0 && t == null) rates.Remove(path);
+            }
+        }
+
+        AppEntry Entry(Dictionary<string, AppEntry> apps, string path, bool running)
+        {
+            AppEntry e;
+            if (!apps.TryGetValue(path, out e))
+            {
+                e = new AppEntry { Path = path, Name = DisplayName(path), Protected = IsProtected(path) };
+                apps[path] = e;
+            }
+            if (running) e.Running = true;
+            return e;
+        }
+
+        string PathFor(int pid)
+        {
+            string path;
+            if (!pathCache.TryGetValue(pid, out path))
+            {
+                path = NetTables.ProcessPath(pid);
+                pathCache[pid] = path;
+            }
+            return path;
+        }
+
+        // Apps that ship their own "allow outbound" firewall rule would slip past Trip Mode's
+        // default-block, so any app that shows up on the network gets an explicit block too.
+        void EnforceTrip()
+        {
+            if (Busy) return; // the background switch owns the Trip Mode rules right now
+
+            // A new firewall rule appeared (e.g. an app was installed while Trip Mode is on): rescan.
+            try
+            {
+                if (Firewall.RuleCount() != lastRuleCount) PreBlock();
+            }
+            catch
+            {
+            }
+
+            var kill = new HashSet<int>();
+            foreach (var a in Apps.Values)
+            {
+                if (!a.Running || !a.HasNet || a.Protected || TripAllow.Contains(a.Path)) continue;
+                if (Cmp.Equals(a.Path, selfPath)) continue;
+                if (tripBlocked.Add(a.Path))
+                {
+                    try { Firewall.SetTripBlocked(a.Path, true); }
+                    catch { tripBlocked.Remove(a.Path); continue; }
+                    foreach (int pid in a.Pids) kill.Add(pid);
+                }
+            }
+            NetTables.KillTcp(kill);
+            SyncRuleCount();
+        }
+
+        // Blocks every app and Store app that has its own "allow outbound" rule, before it can connect.
+        void PreBlock()
+        {
+            var res = Firewall.PreBlockOwnAllowRules(TripAllow, p => IsProtected(p), tripBlocked, tripBlockedPkgs);
+            scannedPkgs = res.Scan.Packages;
+            BroadAllowRules = res.Scan.Broad;
+            SyncRuleCount();
+        }
+
+        // Our own rule changes shouldn't trigger a rescan.
+        void SyncRuleCount()
+        {
+            try { lastRuleCount = Firewall.RuleCount(); } catch { }
+        }
+
+        // Many apps install into a versioned folder that changes on every update
+        // (Slack/Discord: ...\app-4.41.97\slack.exe, WebView2/Chrome-style: ...\131.0.2903.86\x.exe).
+        // The firewall needs exact paths, so when a new version starts, copy the old version's settings to it.
+        static readonly Regex VersionDir = new Regex(@"\\(app-)?\d+(\.\d+){1,3}\\", RegexOptions.IgnoreCase);
+
+        static string StableKey(string path)
+        {
+            string k = VersionDir.Replace(path, @"\*\");
+            return k == path ? null : k;
+        }
+
+        void CarryOverUpdatedApps()
+        {
+            foreach (var a in Apps.Values.ToList())
+            {
+                if (!a.Running) continue;
+                string key = StableKey(a.Path);
+                if (key == null) continue;
+                try
+                {
+                    if (!TripAllow.Contains(a.Path) && TripAllow.Any(p => Cmp.Equals(StableKey(p), key)))
+                        SetTripAllowed(a.Path, true);
+                    if (!AlwaysBlocked.Contains(a.Path) && AlwaysBlocked.Any(p => Cmp.Equals(StableKey(p), key)))
+                        SetAlwaysBlocked(a.Path, true);
+                }
+                catch
+                {
+                }
+            }
+        }
+
+        string DisplayName(string path)
+        {
+            string n;
+            if (nameCache.TryGetValue(path, out n)) return n;
+            string file = Path.GetFileName(path);
+            if (Cmp.Equals(file, "svchost.exe")) n = "Windows services";
+            else
+            {
+                try
+                {
+                    var v = FileVersionInfo.GetVersionInfo(path);
+                    n = !string.IsNullOrWhiteSpace(v.FileDescription) ? v.FileDescription.Trim()
+                      : !string.IsNullOrWhiteSpace(v.ProductName) ? v.ProductName.Trim() : null;
+                }
+                catch
+                {
+                }
+                if (string.IsNullOrEmpty(n)) n = Path.GetFileNameWithoutExtension(path);
+            }
+            nameCache[path] = n;
+            return n;
+        }
+
+        static readonly string[] SystemFiles = { "svchost.exe", "lsass.exe", "services.exe", "wininit.exe", "csrss.exe", "smss.exe" };
+
+        public static bool IsProtected(string path)
+        {
+            if (Cmp.Equals(path, selfPath)) return true;
+            string win = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if (!path.StartsWith(win, StringComparison.OrdinalIgnoreCase)) return false;
+            string file = Path.GetFileName(path);
+            return SystemFiles.Any(f => Cmp.Equals(f, file));
+        }
+
+        HashSet<int> PidsOf(Func<AppEntry, bool> pick)
+        {
+            var pids = new HashSet<int>();
+            foreach (var a in Apps.Values)
+                if (a.Running && pick(a)) foreach (int pid in a.Pids) pids.Add(pid);
+            return pids;
+        }
+
+        // ---------- actions (may throw; the UI shows the error) ----------
+
+        public void SetAlwaysBlocked(string path, bool blocked)
+        {
+            Firewall.SetBlocked(path, blocked);
+            if (blocked)
+            {
+                AlwaysBlocked.Add(path);
+                NetTables.KillTcp(PidsOf(a => Cmp.Equals(a.Path, path)));
+            }
+            else
+            {
+                AlwaysBlocked.Remove(path);
+            }
+            SyncRuleCount();
+        }
+
+        public void SetTripAllowed(string path, bool allowed)
+        {
+            if (allowed) TripAllow.Add(path); else TripAllow.Remove(path);
+            S.TripAllow = TripAllow.ToList();
+            S.Save();
+            if (!S.TripMode) return;
+
+            Firewall.SetTripAllowed(path, allowed);
+            if (allowed && tripBlocked.Remove(path)) Firewall.SetTripBlocked(path, false);
+            string sid = Packages.SidForPath(path);
+            if (allowed && sid != null && tripBlockedPkgs.Remove(sid)) Firewall.SetTripBlockedPackage(sid, false);
+            if (!allowed)
+            {
+                if (!IsProtected(path) && tripBlocked.Add(path)) Firewall.SetTripBlocked(path, true);
+                if (sid != null && scannedPkgs.Contains(sid) && tripBlockedPkgs.Add(sid)) Firewall.SetTripBlockedPackage(sid, true);
+                NetTables.KillTcp(PidsOf(x => Cmp.Equals(x.Path, path)));
+            }
+            SyncRuleCount();
+        }
+
+        public void SetTripMode(bool on, bool automatic)
+        {
+            if (on)
+            {
+                Firewall.EnableTripMode(S, TripAllow);
+                PreBlock();
+                S.TripMode = true;
+                S.AutoTripActive = automatic;
+                S.Save();
+                Usage.ResetSession();
+                Refresh(); // adds explicit blocks for apps on the network
+                NetTables.KillTcp(PidsOf(a => !a.Protected && !TripAllow.Contains(a.Path)));
+            }
+            else
+            {
+                Firewall.DisableTripMode(S);
+                tripBlocked.Clear();
+                tripBlockedPkgs.Clear();
+                scannedPkgs.Clear();
+                BroadAllowRules = new List<string>();
+                S.TripMode = false;
+                S.AutoTripActive = false;
+                S.Save();
+            }
+        }
+
+        // Same as SetTripMode, but the firewall work runs on a background thread so the UI stays smooth.
+        // done(error) is called back on the UI thread. Returns false if a switch is already in progress.
+        public bool SetTripModeAsync(bool on, bool automatic, Action<Exception> done)
+        {
+            if (Busy || on == S.TripMode) return false;
+            var ui = SynchronizationContext.Current;
+            Busy = true;
+            pendingOn = on;
+
+            var allow = new HashSet<string>(TripAllow, Cmp);
+            var blocked = new HashSet<string>(tripBlocked, Cmp);
+            var blockedPkgs = new HashSet<string>(tripBlockedPkgs, Cmp);
+            Firewall.PreBlockResult res = null;
+
+            var worker = new Thread(() =>
+            {
+                Exception error = null;
+                try
+                {
+                    if (on)
+                    {
+                        Firewall.EnableTripMode(S, allow);
+                        res = Firewall.PreBlockOwnAllowRules(allow, IsProtected, blocked, blockedPkgs);
+                    }
+                    else
+                    {
+                        Firewall.DisableTripMode(S);
+                    }
+                }
+                catch (Exception e)
+                {
+                    error = e;
+                    if (on) { try { Firewall.DisableTripMode(S); } catch { } } // don't leave it half on
+                }
+
+                ui.Post(_ =>
+                {
+                    if (error == null)
+                    {
+                        if (on)
+                        {
+                            tripBlocked = blocked;
+                            tripBlockedPkgs = blockedPkgs;
+                            scannedPkgs = res.Scan.Packages;
+                            BroadAllowRules = res.Scan.Broad;
+                            S.TripMode = true;
+                            S.AutoTripActive = automatic;
+                            Usage.ResetSession();
+                        }
+                        else
+                        {
+                            tripBlocked.Clear();
+                            tripBlockedPkgs.Clear();
+                            scannedPkgs.Clear();
+                            BroadAllowRules = new List<string>();
+                            S.TripMode = false;
+                            S.AutoTripActive = false;
+                        }
+                        try { S.Save(); } catch { }
+                    }
+                    Busy = false;
+                    if (error == null && on)
+                    {
+                        try
+                        {
+                            Refresh(); // explicit blocks for apps on the network
+                            NetTables.KillTcp(PidsOf(a => !a.Protected && !TripAllow.Contains(a.Path)));
+                        }
+                        catch
+                        {
+                        }
+                    }
+                    SyncRuleCount();
+                    done(error);
+                }, null);
+            });
+            worker.IsBackground = true;
+            worker.SetApartmentState(ApartmentState.STA);
+            worker.Name = "NetTrain switch";
+            worker.Start();
+            return true;
+        }
+
+        public bool SetTripModeByHand(bool on, Action<Exception> done)
+        {
+            if (Busy) return false;
+            if (!on && OnTripNetwork()) suppressAuto = true; // don't switch straight back on
+            return SetTripModeAsync(on, false, done);
+        }
+
+        public void AddApp(string path)
+        {
+            if (!S.ExtraApps.Contains(path, Cmp)) S.ExtraApps.Add(path);
+            S.Save();
+        }
+
+        public class Forgotten
+        {
+            public string Path, Name;
+            public bool WasBlocked, WasChecked, WasAdded;
+            public Usage.AppHistory History;
+        }
+
+        // Removes the app's rules, checkbox and history, and hides it until it uses the network again.
+        // Returns what's needed to undo it.
+        public Forgotten Forget(string path)
+        {
+            AppEntry e;
+            var f = new Forgotten
+            {
+                Path = path,
+                Name = Apps.TryGetValue(path, out e) ? e.Name : System.IO.Path.GetFileNameWithoutExtension(path),
+                WasBlocked = AlwaysBlocked.Contains(path),
+                WasChecked = TripAllow.Contains(path),
+                WasAdded = S.ExtraApps.Contains(path, Cmp)
+            };
+            if (f.WasBlocked) SetAlwaysBlocked(path, false);
+            if (f.WasChecked) SetTripAllowed(path, false);
+            S.ExtraApps.RemoveAll(x => Cmp.Equals(x, path));
+            f.History = Usage.Forget(path);
+            rates.Remove(path);
+            if (!S.Hidden.Contains(path, Cmp)) S.Hidden.Add(path);
+            S.Save();
+            Apps.Remove(path);
+            return f;
+        }
+
+        public void Undo(Forgotten f)
+        {
+            S.Hidden.RemoveAll(x => Cmp.Equals(x, f.Path));
+            if (f.WasAdded && !S.ExtraApps.Contains(f.Path, Cmp)) S.ExtraApps.Add(f.Path);
+            Usage.Restore(f.Path, f.History);
+            if (f.WasChecked) SetTripAllowed(f.Path, true);
+            if (f.WasBlocked) SetAlwaysBlocked(f.Path, true);
+            S.Save();
+        }
+
+        public bool IsHidden(string path)
+        {
+            return S.Hidden.Count > 0 && S.Hidden.Contains(path, Cmp);
+        }
+
+        public void ResetEverything()
+        {
+            Firewall.ResetAll(S);
+            BlockWatch.Stop();
+            watching = false;
+            BlockWatch.RestoreAudit(S);
+            AlwaysBlocked.Clear();
+            tripBlocked.Clear();
+            tripBlockedPkgs.Clear();
+            BroadAllowRules = new List<string>();
+            S.TripMode = false;
+            S.AutoTripActive = false;
+            S.Save();
+        }
+
+        // ---------- automatic Trip Mode per network ----------
+
+        bool OnTripNetwork()
+        {
+            return CurrentNets.Any(n => S.TripNetworks.Contains(n.Key, Cmp) || (S.AutoTether && n.IsTether));
+        }
+
+        // Starts switching on/off when you join or leave a remembered network.
+        // switched(message, error) is called on the UI thread once the switch has finished.
+        public void CheckNetworks(Action<string, Exception> switched)
+        {
+            CurrentNets = Networks.Current();
+            string sig = string.Join("|", CurrentNets.Select(n => n.Key).OrderBy(k => k).ToArray());
+            if (sig != lastNetSignature)
+            {
+                lastNetSignature = sig;
+                suppressAuto = false;
+            }
+
+            if (Busy) return;
+            bool onTrip = OnTripNetwork();
+            if (onTrip && !S.TripMode && !suppressAuto)
+            {
+                var n = CurrentNets.First(x => S.TripNetworks.Contains(x.Key, Cmp) || (S.AutoTether && x.IsTether));
+                string msg = "Turned on for " + n.Label + ". Only checked apps can use the internet.";
+                SetTripModeAsync(true, true, e => switched(msg, e));
+            }
+            else if (!onTrip && S.TripMode && S.AutoTripActive)
+            {
+                SetTripModeAsync(false, false, e => switched("Turned off. You left the network it was turned on for.", e));
+            }
+        }
+
+        public void ToggleTripNetwork(string key)
+        {
+            int i = S.TripNetworks.FindIndex(x => Cmp.Equals(x, key));
+            if (i >= 0) S.TripNetworks.RemoveAt(i); else S.TripNetworks.Add(key);
+            suppressAuto = false;
+            S.Save();
+        }
+
+        public void ToggleAutoTether()
+        {
+            S.AutoTether = !S.AutoTether;
+            suppressAuto = false;
+            S.Save();
+        }
+    }
+}
