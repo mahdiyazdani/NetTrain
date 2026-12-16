@@ -30,7 +30,7 @@ Open it by clicking the train icon on the taskbar (white or black to match your 
 
 - **Switch (top left):** on means only checked apps can connect. The checkboxes only appear while it's on, because that's the only time they do anything. The switch moves the moment you click it; the firewall work happens in the background, and it stays locked for a moment afterwards so rapid clicks can't pile up.
 - **Each app:** live download (↓) and upload (↑) speed next to the name, and a dotted bar with the data it used. Right-click for the split between downloaded and uploaded.
-- **Public IP (top):** your public IP with a small country flag. Click it to copy. You get a notification when it changes, for example when a VPN connects. Turn it off in the "⋯" menu.
+- **Public IP (top):** your public IP with a small country flag. Click it to copy. You get a notification when you move to a different network or country, for example when a VPN connects. Small shuffles within your ISP's block (`94.156.65.86` to `94.156.65.71`) just update quietly. Turn it off in the "⋯" menu.
 - **Blocked attempts:** while the switch is on, the tray icon flashes and the app's row pulses a red dot each time a blocked app tries to connect. Turn it off in "⋯ > Settings".
 - **Total and period:** data used. Click it to pick Live monitor (busiest apps right now at the top), This session (since you last turned it on), Today or This month. Today and This month survive restarts.
 - **Notifications:** a Windows notification each time it turns on or off, by hand or automatically. Turn them off in the "⋯" menu. Focus assist / Do not disturb can hide them.

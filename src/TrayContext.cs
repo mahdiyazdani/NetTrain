@@ -157,7 +157,7 @@ namespace NetTrain
             {
                 var old = Ip;
                 Ip = result;
-                if (old != null && old.Ip != result.Ip && Ctl.S.NotifyIpChange)
+                if (Ctl.S.NotifyIpChange && PublicIp.IsBigChange(old, result)) // small shuffles just update quietly
                     Notify("New IP address", Describe(result) + "\nWas " + Describe(old));
             }
             UpdateTray();

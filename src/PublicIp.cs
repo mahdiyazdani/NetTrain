@@ -33,6 +33,25 @@ namespace NetTrain
                 return r.ReadToEnd().Trim();
         }
 
+        // Worth a notification? Only when you've really moved: a different country, or a different network
+        // (first two parts of an IPv4 address, first 32 bits of an IPv6 one). ISPs shuffle addresses
+        // inside their own block (94.156.65.86 -> 94.156.65.71), and that isn't news.
+        public static bool IsBigChange(Info before, Info after)
+        {
+            if (before == null || after == null || before.Ip == after.Ip) return false;
+            if (before.Country != null && after.Country != null &&
+                !string.Equals(before.Country, after.Country, StringComparison.OrdinalIgnoreCase)) return true;
+
+            IPAddress a, b;
+            if (!IPAddress.TryParse(before.Ip, out a) || !IPAddress.TryParse(after.Ip, out b)) return true;
+            if (a.AddressFamily != b.AddressFamily) return false; // same connection, IPv4 <-> IPv6
+            byte[] x = a.GetAddressBytes(), y = b.GetAddressBytes();
+            int prefix = x.Length == 4 ? 2 : 4;
+            for (int i = 0; i < prefix; i++)
+                if (x[i] != y[i]) return true;
+            return false;
+        }
+
         // Blocking; call it off the UI thread. Returns null when there's no internet.
         public static Info Lookup()
         {
