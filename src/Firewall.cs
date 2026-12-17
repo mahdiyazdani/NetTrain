@@ -246,8 +246,23 @@ namespace NetTrain
 
                     string app = r.ApplicationName;
                     string svc = r.ServiceName;
+                    // Store-app rules name their app by package SID (INetFwRule3). If we can't read that
+                    // property, we can't tell what the rule covers, so it's not counted as "any app" below.
                     string pkg = null;
-                    try { pkg = r.LocalAppPackageId; } catch { }
+                    bool pkgKnown = true;
+                    try { pkg = r.LocalAppPackageId; }
+                    catch
+                    {
+                        try
+                        {
+                            object o = r;
+                            pkg = o.GetType().InvokeMember("LocalAppPackageId", BindingFlags.GetProperty, null, o, null) as string;
+                        }
+                        catch
+                        {
+                            pkgKnown = false;
+                        }
+                    }
 
                     if (!string.IsNullOrEmpty(app))
                     {
@@ -258,7 +273,7 @@ namespace NetTrain
                     {
                         scan.Packages.Add(pkg);
                     }
-                    else if (string.IsNullOrEmpty(svc))
+                    else if (string.IsNullOrEmpty(svc) && pkgKnown)
                     {
                         int proto = r.Protocol;
                         if (proto == ProtoTcp || proto == ProtoUdp || proto == ProtoAny)

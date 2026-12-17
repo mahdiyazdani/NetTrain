@@ -18,7 +18,8 @@ namespace NetTrain
         // public IP
         public PublicIp.Info Ip;
         public bool IpLooking, IpOffline;
-        System.Windows.Forms.Timer ipTimer, ipSoon;
+        System.Windows.Forms.Timer ipTimer, ipSoon, netSoon;
+        int netChecks;
         ToolStripMenuItem copyIpItem;
 
         readonly NotifyIcon tray;
@@ -110,6 +111,14 @@ namespace NetTrain
             // Public IP: look it up now, when the network changes (debounced), and every 5 minutes.
             ipSoon = new System.Windows.Forms.Timer { Interval = 3000 };
             ipSoon.Tick += (s, e) => { ipSoon.Stop(); LookupIp(); };
+            // React to Wi-Fi switches right away (the 10 s check is just a backup). Windows reports the change
+            // before the new network has a name, so wait a moment, then check again a bit later.
+            netSoon = new System.Windows.Forms.Timer { Interval = 1500 };
+            netSoon.Tick += (s, e) =>
+            {
+                CheckNetworks();
+                if (++netChecks >= 3) { netSoon.Stop(); netChecks = 0; }
+            };
             ipTimer = new System.Windows.Forms.Timer { Interval = 5 * 60 * 1000 };
             ipTimer.Tick += (s, e) => LookupIp();
             ipTimer.Start();
@@ -131,7 +140,17 @@ namespace NetTrain
 
         void OnAddressChanged(object sender, EventArgs e)
         {
-            try { popup.BeginInvoke((MethodInvoker)(() => { ipSoon.Stop(); ipSoon.Start(); })); } catch { }
+            try
+            {
+                popup.BeginInvoke((MethodInvoker)(() =>
+                {
+                    ipSoon.Stop(); ipSoon.Start();
+                    netSoon.Stop(); netChecks = 0; netSoon.Start();
+                }));
+            }
+            catch
+            {
+            }
         }
 
         public void LookupIp()
@@ -252,10 +271,18 @@ namespace NetTrain
             Ctl.UpdateBlockWatch();
         }
 
+        // Every notification goes through here. None while the flyout is open: you're already looking at it,
+        // and the notification would cover the flyout.
+        void Balloon(string title, string text, ToolTipIcon icon)
+        {
+            if (popup.Visible) return;
+            try { tray.ShowBalloonTip(4000, title, text, icon); } catch { }
+        }
+
         public void Notify(string title, string text)
         {
             if (Ctl.S == null || !Ctl.S.Notifications) return;
-            try { tray.ShowBalloonTip(4000, title, text, ToolTipIcon.None); } catch { }
+            Balloon(title, text, ToolTipIcon.None);
         }
 
         string AllowedSummary()
@@ -289,7 +316,7 @@ namespace NetTrain
             {
                 Ctl.CheckNetworks((msg, error) =>
                 {
-                    if (error != null) tray.ShowBalloonTip(4000, "NetTrain", "Couldn't switch automatically: " + error.Message, ToolTipIcon.Warning);
+                    if (error != null) Balloon("NetTrain", "Couldn't switch automatically: " + error.Message, ToolTipIcon.Warning);
                     else Notify(Ctl.S.TripMode ? "NetTrain is on" : "NetTrain is off", msg);
                     Ctl.UpdateBlockWatch();
                     RefreshNow();
@@ -298,7 +325,7 @@ namespace NetTrain
             }
             catch (Exception e)
             {
-                tray.ShowBalloonTip(4000, "NetTrain", "Couldn't switch automatically: " + e.Message, ToolTipIcon.Warning);
+                Balloon("NetTrain", "Couldn't switch automatically: " + e.Message, ToolTipIcon.Warning);
             }
             Warning = Firewall.Warning();
             if (Ctl.Busy) { UpdateTray(); popup.Kick(); }

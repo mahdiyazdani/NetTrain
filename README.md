@@ -33,10 +33,10 @@ Open it by clicking the train icon on the taskbar (white or black to match your 
 - **Public IP (top):** your public IP with a small country flag. Click it to copy. You get a notification when you move to a different network or country, for example when a VPN connects. Small shuffles within your ISP's block (`94.156.65.86` to `94.156.65.71`) just update quietly. Turn it off in the "⋯" menu.
 - **Blocked attempts:** while the switch is on, the tray icon flashes and the app's row pulses a red dot each time a blocked app tries to connect. Turn it off in "⋯ > Settings".
 - **Total and period:** data used. Click it to pick Live monitor (busiest apps right now at the top), This session (since you last turned it on), Today or This month. Today and This month survive restarts.
-- **Notifications:** a Windows notification each time it turns on or off, by hand or automatically. Turn them off in the "⋯" menu. Focus assist / Do not disturb can hide them.
+- **Notifications:** a Windows notification each time it turns on or off, by hand or automatically. None while the flyout is open, since you can already see what changed. Turn them off in the "⋯" menu. Focus assist / Do not disturb can hide them.
 - **⋯ menu:**
   - Show all running apps (not only the ones using the network)
-  - Turn on automatically on a chosen Wi-Fi network, or when tethering a phone over USB
+  - Turn on automatically on a chosen Wi-Fi network, or when tethering a phone over USB. Connect to the Wi-Fi, then pick it here. It turns on when you join one of your chosen networks and off again when you move to any other, unless you turned it on by hand.
   - Add an app by hand
   - Show my public IP
   - Settings: start with Windows, keep the icon visible, notifications (on/off and IP changes), flash on blocked attempts
@@ -75,7 +75,7 @@ Connections that are already open when you block an app:
 
 What NetTrain can't override:
 
-- **Firewall rules that allow any app out.** If one exists, the flyout's footer says so while the switch is on.
+- **Firewall rules that allow any app out** (no program set). Rare, but if you have one, Windows lets that traffic through. The self-test lists any it finds.
 - **A third-party firewall** that replaces Windows Firewall, or a **work PC** where company policy ignores local firewall rules.
 
 Other things to know:

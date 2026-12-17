@@ -80,9 +80,9 @@ namespace NetTrain
             heightShown = targetHeight = Height;
 
             bigFont = Fonts.Make(Fonts.Dot, 40f);
-            unitFont = Fonts.Make(Fonts.Mono, 10f);
-            periodFont = Fonts.Make(Fonts.Mono, 8f);
-            footFont = Fonts.Make(Fonts.Mono, 7.5f);
+            unitFont = Fonts.Make(Fonts.Mono, 11f);
+            periodFont = Fonts.Make(Fonts.Mono, 8.5f);
+            footFont = Fonts.Make(Fonts.Mono, 8f);
 
             list = new AppList(this, t, k, S(RowH));
             list.Location = new Point(S(1), S(HeaderH));
@@ -335,11 +335,6 @@ namespace NetTrain
             bool on = Ctl.ShownTripMode;
             color = t.Danger;
             if (tray.Warning != null) return tray.Warning;
-            if (on && Ctl.BroadAllowRules.Count > 0)
-            {
-                return Ctl.BroadAllowRules.Count + " firewall rule(s) let any app connect out (e.g. \"" + Ctl.BroadAllowRules[0] +
-                       "\"), so some traffic can get past it. Check wf.msc.";
-            }
             if (Traffic.Error != null) { color = t.Muted; return Traffic.Error; }
             return null;
         }
@@ -533,7 +528,14 @@ namespace NetTrain
         void AddPeriod(ContextMenuStrip m, string text, Period p, string tip)
         {
             var item = new ToolStripMenuItem(text) { Checked = Ctl.Period == p };
-            item.Click += (s, e) => { Ctl.Period = p; tray.RefreshNow(); Kick(); };
+            item.Click += (s, e) =>
+            {
+                Ctl.Period = p;
+                Ctl.S.Period = p; // remembered for next time
+                try { Ctl.S.Save(); } catch { }
+                tray.RefreshNow();
+                Kick();
+            };
             m.Items.Add(item);
         }
 
@@ -708,6 +710,7 @@ namespace NetTrain
             public float Online; // 0 blocked .. 1 online (bar colour)
             public double DownRate, UpRate; // displayed speeds, bytes/s
             public float Pulse;  // 1 right after a blocked attempt, fades to 0
+            public float Rates;  // 1 while the app is moving data (speeds shown), 0 when idle
         }
 
         readonly PopupForm owner;
@@ -735,8 +738,8 @@ namespace NetTrain
                      ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             BackColor = t.Back;
             nameFont = Fonts.Make(Fonts.GroteskMedium, 10.5f);
-            smallFont = Fonts.Make(Fonts.Mono, 8f);
-            rateFont = Fonts.Make(Fonts.Mono, 7.5f);
+            smallFont = Fonts.Make(Fonts.Mono, 9f);
+            rateFont = Fonts.Make(Fonts.Mono, 8.5f);
         }
 
         public void SetTheme(Theme next)
@@ -807,6 +810,7 @@ namespace NetTrain
                 r.Check = Anim.Ease(r.Check, Ctl.TripAllow.Contains(a.Path) ? 1f : 0f, dt, 18f, ref moving, 0.002f);
                 r.Online = Anim.Ease(r.Online, Ctl.IsAllowed(a) ? 1f : 0f, dt, 10f, ref moving, 0.002f);
                 r.Pulse = Anim.Ease(r.Pulse, 0f, dt, 2.2f, ref moving, 0.01f);
+                r.Rates = Anim.Ease(r.Rates, a.DownRate + a.UpRate >= 512 ? 1f : 0f, dt, 6f, ref moving, 0.01f);
                 r.DownRate = Anim.Ease(r.DownRate, a.DownRate, dt, 5f, ref moving, 8);
                 r.UpRate = Anim.Ease(r.UpRate, a.UpRate, dt, 5f, ref moving, 8);
             }
@@ -920,23 +924,30 @@ namespace NetTrain
         // as the speed picks up, so idle apps stay quiet. Used by the rows and by the header total.
         public static int DrawRates(Graphics g, Control c, Theme t, Font f, double down, double up, int right, int y, float k)
         {
+            return DrawRates(g, c, t, f, down, up, right, y, k, 1f);
+        }
+
+        // alpha fades the whole thing (rows hide their speeds while idle)
+        public static int DrawRates(Graphics g, Control c, Theme t, Font f, double down, double up, int right, int y, float k, float alpha)
+        {
             const TextFormatFlags np = TextFormatFlags.NoPadding;
             string ds = Fmt.Rate(down), us = Fmt.Rate(up);
-            int arrowW = (int)(9 * k), gap = (int)(4 * k), between = (int)(14 * k);
+            int arrowW = (int)(10 * k), gap = (int)(4 * k), between = (int)(14 * k);
             int dw = Txt.MeasureText(g, ds, f, Size.Empty, np).Width;
             int uw = Txt.MeasureText(g, us, f, Size.Empty, np).Width;
             int h = Txt.MeasureText(g, "0", f, Size.Empty, np).Height;
             int total = arrowW + gap + dw + between + arrowW + gap + uw;
+            if (alpha <= 0.01f) return total;
             int x = right - total;
             float downOn = (float)Math.Min(1, down / 4096.0), upOn = (float)Math.Min(1, up / 4096.0);
 
-            DrawArrow(g, x, y, arrowW, h, true, Anim.Mix(t.Faint, t.Accent, downOn), k);
+            DrawArrow(g, x, y, arrowW, h, true, Anim.Alpha(Anim.Mix(t.Muted, t.Accent, downOn), alpha), k);
             x += arrowW + gap;
-            Txt.DrawText(g, ds, f, new Point(x, y), Anim.Mix(t.Muted, t.Text, downOn), np);
+            Txt.DrawText(g, ds, f, new Point(x, y), Anim.Alpha(Anim.Mix(t.Muted, t.Text, downOn), alpha), np);
             x += dw + between;
-            DrawArrow(g, x, y, arrowW, h, false, Anim.Mix(t.Faint, t.Text, upOn), k);
+            DrawArrow(g, x, y, arrowW, h, false, Anim.Alpha(Anim.Mix(t.Muted, t.Text, upOn), alpha), k);
             x += arrowW + gap;
-            Txt.DrawText(g, us, f, new Point(x, y), Anim.Mix(t.Muted, t.Text, upOn), np);
+            Txt.DrawText(g, us, f, new Point(x, y), Anim.Alpha(Anim.Mix(t.Muted, t.Text, upOn), alpha), np);
             return total;
         }
 
@@ -973,6 +984,15 @@ namespace NetTrain
                     else if (f <= 0) g.FillEllipse(offB, r);
                     else using (var mid = new SolidBrush(Anim.Mix(off, on, (float)f))) g.FillEllipse(mid, r);
                 }
+            }
+        }
+
+        static void DrawFaded(Graphics g, Image img, Rectangle r, float alpha)
+        {
+            using (var ia = new System.Drawing.Imaging.ImageAttributes())
+            {
+                ia.SetColorMatrix(new System.Drawing.Imaging.ColorMatrix { Matrix33 = alpha });
+                g.DrawImage(img, r, 0, 0, img.Width, img.Height, GraphicsUnit.Pixel, ia);
             }
         }
 
@@ -1013,13 +1033,10 @@ namespace NetTrain
             // greyscale icon, dimmed when the app is blocked
             float shift = S(34) * cc;
             var icon = new RectangleF(S(Pad) + shift, top + (rowH - S(28)) / 2f, S(28), S(28));
-            using (var ia = new System.Drawing.Imaging.ImageAttributes())
-            {
-                var cm = new System.Drawing.Imaging.ColorMatrix { Matrix33 = 0.4f + 0.6f * r.Online };
-                ia.SetColorMatrix(cm);
-                var img = Icons.Gray(a.Path);
-                g.DrawImage(img, Rectangle.Round(icon), 0, 0, img.Width, img.Height, GraphicsUnit.Pixel, ia);
-            }
+            // allowed apps keep their own colour icon; blocked ones fade to a dimmed greyscale
+            var iconRect = Rectangle.Round(icon);
+            if (r.Online < 0.99f) DrawFaded(g, Icons.Gray(a.Path), iconRect, (1 - r.Online) * 0.45f);
+            if (r.Online > 0.01f) DrawFaded(g, Icons.For(a.Path), iconRect, r.Online);
 
             if (r.Pulse > 0.01f)
             {
@@ -1046,7 +1063,8 @@ namespace NetTrain
             }
             else
             {
-                rightBlock = DrawRates(g, this, t, rateFont, r.DownRate, r.UpRate, right, line1 + S(3), k);
+                // the name gets the space back while the app is idle
+                rightBlock = (int)(DrawRates(g, this, t, rateFont, r.DownRate, r.UpRate, right, line1 + S(2), k, r.Rates) * r.Rates);
             }
             Color nameColor = a.Running || a.Bytes > 0 ? t.Text : t.Muted;
             int nameW = Math.Max(S(40), right - rightBlock - S(12) - x);

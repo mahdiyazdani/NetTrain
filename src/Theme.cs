@@ -222,14 +222,18 @@ namespace NetTrain
         {
             Image img;
             if (cache.TryGetValue(path, out img)) return img;
-            try
+            img = ShellIcon(path, 2); // 48 px from the shell's icon cache: sharp at 150% and up
+            if (img == null)
             {
-                using (var ico = Icon.ExtractAssociatedIcon(path))
-                    img = ico.ToBitmap();
-            }
-            catch
-            {
-                img = null;
+                try
+                {
+                    using (var ico = Icon.ExtractAssociatedIcon(path))
+                        img = ico.ToBitmap();
+                }
+                catch
+                {
+                    img = null;
+                }
             }
             if (img == null)
             {
@@ -238,6 +242,56 @@ namespace NetTrain
             }
             cache[path] = img;
             return img;
+        }
+
+        [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        static extern IntPtr SHGetFileInfo(string path, uint attributes, ref SHFILEINFO info, uint size, uint flags);
+
+        [System.Runtime.InteropServices.DllImport("shell32.dll", EntryPoint = "#727")]
+        static extern int SHGetImageList(int list, ref Guid iid, out IntPtr imageList);
+
+        [System.Runtime.InteropServices.DllImport("comctl32.dll")]
+        static extern IntPtr ImageList_GetIcon(IntPtr imageList, int index, int flags);
+
+        [System.Runtime.InteropServices.DllImport("user32.dll")]
+        static extern bool DestroyIcon(IntPtr icon);
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential, CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+        struct SHFILEINFO
+        {
+            public IntPtr hIcon;
+            public int iIcon;
+            public uint dwAttributes;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 260)] public string szDisplayName;
+            [System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.ByValTStr, SizeConst = 80)] public string szTypeName;
+        }
+
+        // list 2 = SHIL_EXTRALARGE (48 px). Returns null if anything's unavailable (e.g. outside Windows).
+        static Image ShellIcon(string path, int list)
+        {
+            try
+            {
+                var info = new SHFILEINFO();
+                const uint SHGFI_SYSICONINDEX = 0x4000;
+                if (SHGetFileInfo(path, 0, ref info, (uint)System.Runtime.InteropServices.Marshal.SizeOf(info), SHGFI_SYSICONINDEX) == IntPtr.Zero) return null;
+                var iid = new Guid("46EB5926-582E-4017-9FDF-E8998DAA0950"); // IImageList
+                IntPtr images;
+                if (SHGetImageList(list, ref iid, out images) != 0 || images == IntPtr.Zero) return null;
+                IntPtr h = ImageList_GetIcon(images, info.iIcon, 1); // ILD_TRANSPARENT
+                if (h == IntPtr.Zero) return null;
+                try
+                {
+                    using (var ico = Icon.FromHandle(h)) return ico.ToBitmap();
+                }
+                finally
+                {
+                    DestroyIcon(h);
+                }
+            }
+            catch
+            {
+                return null;
+            }
         }
 
         static readonly Dictionary<string, Image> grayCache = new Dictionary<string, Image>(StringComparer.OrdinalIgnoreCase);

@@ -20,6 +20,7 @@ namespace NetTrain
         public bool AutoTripActive;          // Trip Mode was switched on by a remembered network
         public bool AutoTether = true;       // turn Trip Mode on when tethering to a phone over USB
         public bool ShowOnlyNetworkApps = true;
+        public Period Period = Period.Session;   // last period picked (Live monitor, This session, Today, This month)
         public bool Notifications = true;        // Windows notification when it turns on or off
         public bool AuditChanged;                // NetTrain turned on firewall failure auditing (to put it back later)
         public bool FlashBlocked = true;         // flash the tray icon when a blocked app tries to connect (switch on only)
