@@ -13,9 +13,10 @@ src/                      the app (C# 5, .NET Framework 4.x, WinForms)
   Firewall.cs             Windows Firewall COM API (HNetCfg.FwPolicy2) wrapper
   Traffic.cs              per-process byte counting via kernel ETW (TCP/IP + UDP)
   NetTables.cs            socket tables (which process owns which connection), cutting TCP connections
-  Networks.cs             current networks (Network List Manager) and USB tethering detection
+  Networks.cs             current networks (Network List Manager), the primary network traffic goes over
+                          (GetBestInterface matched to its NLM name), and USB tethering detection
   Packages.cs             Store app exe path -> package SID
-  Usage.cs                session / today / month totals, saved to usage.xml
+  Usage.cs                session / today / month totals per app and per network, saved to usage-by-network.xml
   Settings.cs             settings.xml
   Startup.cs              "Start with Windows" scheduled task
   TrayPromote.cs          keeps the tray icon out of the ^ overflow (Windows 11)
@@ -26,6 +27,7 @@ src/                      the app (C# 5, .NET Framework 4.x, WinForms)
   Menus.cs                themed renderer for all menus
   PublicIp.cs             public IP + country lookup, and the flag sprite
   BlockWatch.cs           blocked-attempt events (Security 5157) for the tray flash
+  Windows.cs              ThemedWindow base, plus the Data limit, History and Domains windows
   app.ico
 LICENSE                   GPL-3.0-or-later
 fonts/                    Doto, Space Grotesk, Space Mono (OFL), embedded in the exe
@@ -79,7 +81,7 @@ Starting a second copy just opens the first one's flyout. So does Ctrl+Alt+N.
 
 Where things live:
 
-- Settings and usage history: `C:\ProgramData\NetTrain\settings.xml` and `usage.xml`
+- Settings and usage history: `C:\ProgramData\NetTrain\settings.xml` and `usage-by-network.xml`
 - Firewall rules: all in the group `NetTrain`. List them with `Get-NetFirewallRule -Group NetTrain | ft DisplayName,Action,Direction`, or look in `wf.msc`. Rule names start with `NetTrain block`, `NetTrain trip allow`, `NetTrain trip block`, `NetTrain trip block package` or `NetTrain trip base`.
 - Traffic tracing session: `NetTrain-Traffic`. Check it with `logman query -ets`, and stop a leftover one with `logman stop NetTrain-Traffic -ets`.
 - Startup task: `NetTrain` in Task Scheduler.
@@ -91,6 +93,8 @@ Rules for changes:
 - The on/off switch runs its firewall work on a background STA thread (`AppController.SetTripModeAsync`) so the UI never freezes. `Firewall` keeps one COM object per thread for this. While `Busy` is true, other Trip Mode rule changes are skipped and the checkboxes are inactive. Everything else (checkboxes, Always block, refresh) runs on the UI thread.
 - The flyout's look is defined in `Theme` (palette, light and dark), with a cross-fade (`Theme.Blend`) when Windows switches. Keep to the one-accent rule: red only for the switch, downloads, BLOCKED, warnings and checked menu items.
 - The public IP lookup runs on the thread pool and never blocks anything. If it fails, the flyout keeps the last known IP, dimmed, and shows no error.
+- Domains: the ETW session also enables Microsoft-Windows-DNS-Client. Event 3008 (QueryName, QueryType, QueryOptions, QueryStatus, QueryResults) gives IP to name; the TcpIp/UdpIp events give per-process remote addresses (`IpKey`, whichever end isn't a local address). `AppController.DomainsFor` merges them by name. If DNS-Client can't be enabled, it shows IPs.
+- Data limits (`Settings.Limits`) and per-network app lists (`Settings.NetworkAllow`) are keyed by the same network key as usage (`net:<name>` / `tether:<adapter>`). `AppController.TripAllow` always returns the list in force for the current network; `ApplyAllowChange` swaps firewall rules when that changes while the switch is on.
 - Traffic is counted per process from ETW Send (upload) and Recv (download) events. Live speeds are smoothed in `AppController.UpdateRates`, then eased again in the UI, so they glide instead of stepping with each ETW flush.
 
 ## Testing

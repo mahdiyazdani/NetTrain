@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copyright (C) 2026 Mahdi Yazdani
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Linq;
 using System.Threading;
@@ -20,6 +21,7 @@ namespace NetTrain
         public bool IpLooking, IpOffline;
         System.Windows.Forms.Timer ipTimer, ipSoon, netSoon;
         int netChecks;
+        string lastView;
         ToolStripMenuItem copyIpItem;
 
         readonly NotifyIcon tray;
@@ -223,14 +225,15 @@ namespace NetTrain
                 int size = Math.Max(16, SystemInformation.SmallIconSize.Width);
                 flashFrames = new Icon[5];
                 for (int i = 0; i < 5; i++)
-                    flashFrames[i] = Icons.Make(Anim.Mix(Icons.On, Color.White, i / 4f), size, Color.Empty);
+                    flashFrames[i] = Icons.Make(Anim.Mix(TrayGlyph, Icons.On, i / 4f), size, Color.Empty); // normal -> red
             }
             if (flashTimer == null)
             {
-                flashTimer = new System.Windows.Forms.Timer { Interval = 50 };
+                flashTimer = new System.Windows.Forms.Timer { Interval = 40 };
                 flashTimer.Tick += (s, e) =>
                 {
-                    int[] seq = { 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1, 0 };
+                    // two red pulses: quick fade in, hold, fade out, short gap, again
+                    int[] seq = { 2, 4, 4, 4, 4, 4, 3, 2, 1, 0, 0, 0, 2, 4, 4, 4, 4, 4, 3, 2, 1, 0 };
                     if (flashStep >= seq.Length) { flashTimer.Stop(); flashStep = -1; UpdateTray(); return; }
                     tray.Icon = flashFrames[seq[flashStep++]];
                 };
@@ -239,11 +242,15 @@ namespace NetTrain
             flashTimer.Start();
         }
 
+        // TripMode-style tray icon: a monochrome train in the taskbar's colour. Full strength when on,
+        // dimmed when off, and it flashes red when a blocked app tries to connect.
+        Color TrayGlyph { get { return Icons.TaskbarIsLight() ? Color.FromArgb(28, 28, 28) : Color.White; } }
+
         void MakeTrayIcons()
         {
             int size = Math.Max(16, SystemInformation.SmallIconSize.Width);
-            iconOff = Icons.Make(Icons.TaskbarIsLight() ? Color.FromArgb(28, 28, 28) : Color.White, size, Color.Empty);
-            iconOn = Icons.Make(Icons.On, size, Color.Empty);
+            iconOn = Icons.Make(TrayGlyph, size, Color.Empty);
+            iconOff = Icons.Make(Color.FromArgb(110, TrayGlyph), size, Color.Empty);
         }
 
         void OnThemeChanged(object sender, UserPreferenceChangedEventArgs e)
@@ -264,6 +271,43 @@ namespace NetTrain
             catch
             {
             }
+        }
+
+        // ---------- windows ----------
+
+        HistoryForm history;
+        LimitForm limitForm;
+        readonly Dictionary<string, DomainsForm> domains = new Dictionary<string, DomainsForm>(StringComparer.OrdinalIgnoreCase);
+
+        public void OpenHistory()
+        {
+            if (history == null || history.IsDisposed)
+            {
+                history = new HistoryForm(Ctl);
+                history.Show();
+            }
+            history.Activate();
+        }
+
+        public void OpenLimit(Networks.Info net)
+        {
+            if (limitForm != null && !limitForm.IsDisposed) limitForm.Close();
+            limitForm = new LimitForm(Ctl, net);
+            limitForm.FormClosed += (s, e) => { RefreshNow(); popup.Kick(); };
+            limitForm.Show();
+            limitForm.Activate();
+        }
+
+        public void OpenDomains(string path, string name)
+        {
+            DomainsForm f;
+            if (!domains.TryGetValue(path, out f) || f.IsDisposed)
+            {
+                f = new DomainsForm(Ctl, path, name);
+                domains[path] = f;
+                f.Show();
+            }
+            f.Activate();
         }
 
         public void BlockWatchChanged()
@@ -306,6 +350,18 @@ namespace NetTrain
         public void RefreshNow()
         {
             try { Ctl.Refresh(); } catch { }
+            try
+            {
+                Ctl.CheckLimits((title, text) => Notify(title, text), error =>
+                {
+                    if (error == null) Ctl.UpdateBlockWatch();
+                    UpdateTray();
+                    popup.Kick();
+                });
+            }
+            catch
+            {
+            }
             if (popup.Visible) popup.RefreshView();
             UpdateTray();
         }
@@ -328,6 +384,8 @@ namespace NetTrain
                 Balloon("NetTrain", "Couldn't switch automatically: " + e.Message, ToolTipIcon.Warning);
             }
             Warning = Firewall.Warning();
+            string viewNow = Ctl.ViewNetwork;
+            if (viewNow != lastView) { lastView = viewNow; RefreshNow(); popup.Kick(); } // switched Wi-Fi: show that network's numbers
             if (Ctl.Busy) { UpdateTray(); popup.Kick(); }
             if (popup.Visible) popup.Invalidate();
         }

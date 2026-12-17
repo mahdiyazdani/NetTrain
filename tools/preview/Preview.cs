@@ -52,6 +52,7 @@ namespace NetTrain
             Add(c, @"C:\Dropbox\Dropbox.exe", "Dropbox", 11264, false);
 
             tray.Ip = new PublicIp.Info { Ip = "203.0.113.42", Country = "DE", CountryName = "Germany" };
+            c.PrimaryNet = new Networks.Info { Key = "net:My Hotspot", Label = "My Hotspot" };
             var popup = tray.MakePreviewPopup();
             popup.CreateControl();
             var list = (AppList)popup.Controls[0];
@@ -74,6 +75,62 @@ namespace NetTrain
             popup.ApplyTheme(Theme.MakeLight()); // not visible, so it applies straight away
             Settle(popup, list, 1f);
             var light = Snap(popup);
+
+            // the new windows, with sample data
+            var rnd = new Random(7);
+            for (int i = 0; i < 30; i++)
+            {
+                string date = DateTime.Today.AddDays(-i).ToString("yyyy-MM-dd");
+                long scale = i % 7 == 2 ? 6 : 1 + rnd.Next(4);
+                c.Usage.AddOn(date, "net:My Hotspot", "My Hotspot", @"C:\Edge\msedge.exe", scale * 80L * 1024 * 1024, scale * 4L * 1024 * 1024);
+                c.Usage.AddOn(date, "net:My Hotspot", "My Hotspot", @"C:\Slack\slack.exe", scale * 20L * 1024 * 1024, 2L * 1024 * 1024);
+                c.Usage.AddOn(date, "net:Home", "Home", @"C:\Steam\steam.exe", rnd.Next(900) * 1024L * 1024, 0);
+            }
+            c.SetLimit("net:My Hotspot", 10L * 1024 * 1024 * 1024, false);
+            var hist = new HistoryForm(c);
+            hist.CreateControl();
+            var lim = new LimitForm(c, c.PrimaryNet);
+            lim.CreateControl();
+            Traffic.PreviewName(System.Net.IPAddress.Parse("13.107.21.200"), "www.bing.com");
+            Traffic.PreviewName(System.Net.IPAddress.Parse("13.107.42.14"), "edge.microsoft.com");
+            Traffic.PreviewName(System.Net.IPAddress.Parse("142.250.74.78"), "www.google.com");
+            c.PreviewDomain(@"C:\Edge\msedge.exe", System.Net.IPAddress.Parse("13.107.21.200"), 18L * 1024 * 1024);
+            c.PreviewDomain(@"C:\Edge\msedge.exe", System.Net.IPAddress.Parse("13.107.42.14"), 6L * 1024 * 1024);
+            c.PreviewDomain(@"C:\Edge\msedge.exe", System.Net.IPAddress.Parse("142.250.74.78"), 2L * 1024 * 1024);
+            c.PreviewDomain(@"C:\Edge\msedge.exe", System.Net.IPAddress.Parse("151.101.1.140"), 900L * 1024);
+            var dom = new DomainsForm(c, @"C:\Edge\msedge.exe", "Microsoft Edge");
+            dom.CreateControl();
+            Func<Form, Bitmap> snapForm = f =>
+            {
+                var b = new Bitmap(f.ClientSize.Width, f.ClientSize.Height);
+                f.DrawToBitmap(b, new Rectangle(0, 0, b.Width, b.Height));
+                foreach (Control child in f.Controls)
+                {
+                    using (var cb = new Bitmap(Math.Max(1, child.Width), Math.Max(1, child.Height)))
+                    {
+                        child.DrawToBitmap(cb, new Rectangle(0, 0, cb.Width, cb.Height));
+                        using (var g = Graphics.FromImage(b)) g.DrawImage(cb, child.Left, child.Top);
+                    }
+                }
+                return b;
+            };
+            using (var w = new Bitmap(hist.ClientSize.Width + lim.ClientSize.Width + dom.ClientSize.Width + 40,
+                                      Math.Max(hist.ClientSize.Height, Math.Max(lim.ClientSize.Height, dom.ClientSize.Height))))
+            {
+                using (var g = Graphics.FromImage(w))
+                {
+                    g.Clear(Color.FromArgb(225, 225, 232));
+                    g.DrawImage(snapForm(hist), 0, 0);
+                    g.DrawImage(snapForm(lim), hist.ClientSize.Width + 20, 0);
+                    g.DrawImage(snapForm(dom), hist.ClientSize.Width + lim.ClientSize.Width + 40, 0);
+                }
+                w.Save("windows-preview.png");
+            }
+
+            popup.RefreshView();
+            Settle(popup, list, 1f);
+            var withLimit = Snap(popup);
+            withLimit.Save("limit-header-preview.png");
 
             using (var strip = new Bitmap(off.Width * 4 + 60, off.Height))
             {

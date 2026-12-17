@@ -37,7 +37,7 @@ namespace NetTrain
                     g.SmoothingMode = SmoothingMode.AntiAlias;
                     Color dark = Color.FromArgb(32, 32, 32), light = Color.FromArgb(238, 238, 238);
                     Color[] bg = { dark, dark, light, light };
-                    Color[] fg = { Color.White, Icons.On, Color.FromArgb(28, 28, 28), Icons.On };
+                    Color[] fg = { Color.FromArgb(110, Color.White), Color.White, Color.FromArgb(110, 28, 28, 28), Icons.On }; // off, on, off (light), flash
                     for (int i = 0; i < 4; i++)
                     {
                         using (var b = new SolidBrush(bg[i])) g.FillRectangle(b, i * 48, 0, 48, 48);

@@ -292,6 +292,12 @@ namespace NetTrain
                     long[] more;
                     if (Traffic.DrainSplit().TryGetValue(curlPid, out more)) { down += more[0]; up += more[1]; }
                     Check("Count bytes per app", down + up > 0, "saw " + Fmt.Bytes(down + up) + " for curl.exe");
+                    // which servers curl talked to, and their names (the Domains view)
+                    var remote = Traffic.DrainRemote().Where(kv => kv.Key.Pid == curlPid).ToList();
+                    Check("See which servers an app talks to", remote.Count > 0, remote.Count + " remote address(es) for curl.exe");
+                    if (!Traffic.DnsNames) Warn("Name the servers", "Windows' DNS-Client events couldn't be enabled; the Domains view will show IP addresses");
+                    else if (Traffic.AnyNameContains("microsoft")) Check("Name the servers", true, "saw the www.microsoft.com lookup");
+                    else Warn("Name the servers", "DNS events are on but no name for www.microsoft.com came through; the Domains view may show IP addresses");
                     Check("Count download and upload separately", down > up && up > 0,
                         "\u2193 " + Fmt.Bytes(down) + ", \u2191 " + Fmt.Bytes(up) + " (a page load downloads more than it uploads)");
                 }
