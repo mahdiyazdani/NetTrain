@@ -13,6 +13,21 @@ namespace NetTrain
         public int Action;
     }
 
+    // A data cap for one network, e.g. 10 GB a month on "My Hotspot".
+    public class DataLimit
+    {
+        public string Network;
+        public long Bytes;
+        public bool Daily; // per day instead of per month
+    }
+
+    // A network that has its own list of checked apps.
+    public class NetworkApps
+    {
+        public string Network;
+        public List<string> Apps = new List<string>();
+    }
+
     // Stored in C:\ProgramData\NetTrain\settings.xml
     public class Settings
     {
@@ -20,7 +35,8 @@ namespace NetTrain
         public bool AutoTripActive;          // Trip Mode was switched on by a remembered network
         public bool AutoTether = true;       // turn Trip Mode on when tethering to a phone over USB
         public bool ShowOnlyNetworkApps = true;
-        public Period Period = Period.Session;   // last period picked (Live monitor, This session, Today, This month)
+        public Period Period = Period.Session;
+        public string UsageNetwork = "";            // meter shows: "" = current network, "*" = all networks, or a network key   // last period picked (Live monitor, This session, Today, This month)
         public bool Notifications = true;        // Windows notification when it turns on or off
         public bool AuditChanged;                // NetTrain turned on firewall failure auditing (to put it back later)
         public bool FlashBlocked = true;         // flash the tray icon when a blocked app tries to connect (switch on only)
@@ -28,6 +44,9 @@ namespace NetTrain
         public bool NotifyIpChange = true;       // notification when the public IP changes
         public bool KeepIconVisible = true;      // keep the tray icon out of the ^ overflow (Windows 11)
         public List<string> TripAllow = new List<string>();     // apps allowed while Trip Mode is on
+        public List<NetworkApps> NetworkAllow = new List<NetworkApps>(); // networks with their own checked apps
+        public List<DataLimit> Limits = new List<DataLimit>();
+        public List<string> LimitAlerts = new List<string>();     // "network|period|80" alerts already shown
         public List<string> ExtraApps = new List<string>();     // apps added by hand
         public List<string> Hidden = new List<string>();        // forgotten apps, hidden until they use the network again
         public List<string> TripNetworks = new List<string>();  // networks that turn Trip Mode on

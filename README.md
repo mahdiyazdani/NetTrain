@@ -26,13 +26,13 @@ Requirements: Windows 10 or 11 (64-bit), .NET Framework 4.7.2+ (built in since W
 
 ## Using it
 
-Open it by clicking the train icon on the taskbar (white or black to match your taskbar when off, orange when on), or press **Ctrl+Alt+N** from anywhere. On Windows 11 the icon is kept visible on the taskbar instead of hidden behind the `^` arrow. Turn that off in the "⋯" menu if you'd rather tuck it away.
+Open it by clicking the train icon on the taskbar, or press **Ctrl+Alt+N** from anywhere. Like TripMode, the icon matches your taskbar (white or black): dimmed when NetTrain is off, full strength when it's on, and it flashes red when a blocked app tries to connect. On Windows 11 the icon is kept visible on the taskbar instead of hidden behind the `^` arrow. Turn that off in the "⋯" menu if you'd rather tuck it away.
 
 - **Switch (top left):** on means only checked apps can connect. The checkboxes only appear while it's on, because that's the only time they do anything. The switch moves the moment you click it; the firewall work happens in the background, and it stays locked for a moment afterwards so rapid clicks can't pile up.
 - **Each app:** live download (↓) and upload (↑) speed next to the name, and a dotted bar with the data it used. Right-click for the split between downloaded and uploaded.
 - **Public IP (top):** your public IP with a small country flag. Click it to copy. You get a notification when you move to a different network or country, for example when a VPN connects. Small shuffles within your ISP's block (`94.156.65.86` to `94.156.65.71`) just update quietly. Turn it off in the "⋯" menu.
 - **Blocked attempts:** while the switch is on, the tray icon flashes and the app's row pulses a red dot each time a blocked app tries to connect. Turn it off in "⋯ > Settings".
-- **Total and period:** data used. Click it to pick Live monitor (busiest apps right now at the top), This session (since you last turned it on), Today or This month. Today and This month survive restarts.
+- **Total, period and network:** data used, counted separately for each network (Wi-Fi name, or USB tethering). By default it shows the network you're on right now, so switching Wi-Fi switches the numbers too. Click the label to pick Live monitor (busiest apps right now at the top), This session (since you last turned it on), Today or This month, and to see All networks or any network you've used before. Your choices are remembered, and Today and This month survive restarts. If you're on Wi-Fi and Ethernet at the same time, usage counts toward whichever one Windows uses for internet traffic.
 - **Notifications:** a Windows notification each time it turns on or off, by hand or automatically. None while the flyout is open, since you can already see what changed. Turn them off in the "⋯" menu. Focus assist / Do not disturb can hide them.
 - **⋯ menu:**
   - Show all running apps (not only the ones using the network)
@@ -42,9 +42,16 @@ Open it by clicking the train icon on the taskbar (white or black to match your 
   - Settings: start with Windows, keep the icon visible, notifications (on/off and IP changes), flash on blocked attempts
   - Restore normal internet access
   - Quit
-- **Right-click a row:** downloaded/uploaded totals, Always block, show in folder, forget the app. Forget removes the app's rules and history and hides it until it uses the network again. An Undo bar appears at the bottom for a few seconds (Ctrl+Z works too).
+- **Right-click a row:** downloaded/uploaded totals, Domains, Always block, show in folder, forget the app. Forget removes the app's rules and history and hides it until it uses the network again. An Undo bar appears at the bottom for a few seconds (Ctrl+Z works too).
 
 It follows Windows' light or dark mode (Settings > Personalization > Colors) and cross-fades when you switch.
+
+### Data limits, per-network apps, history and domains
+
+- **Data limit:** "⋯ > Set a data limit for 'My Hotspot'" sets a cap per day or per month for the network you're on. You get a notification at 80%. At 100% NetTrain turns on, so only checked apps can connect, until you leave that network or the period ends. While you're looking at that network, the header shows "58% OF 10 GB" and the dotted line under it fills up (red from 80%).
+- **Separate checked apps per network:** "⋯ > Separate checked apps for 'My Hotspot'" gives that network its own list, starting as a copy of the shared one. When you switch networks NetTrain switches lists, and if it's on, it swaps the firewall rules to match.
+- **History:** "⋯ > History..." shows daily usage for the last 30 days as dotted columns, for all networks or one. Hover or click a day to see its total and top apps.
+- **Domains:** right-click an app and pick "Domains..." to see which servers it talked to since NetTrain started, and how much data went to each. Names come from Windows' own DNS lookups as they happen, so nothing extra is sent. An address with no known name shows as a grey IP. Click a row to copy it.
 
 If something needs your attention (Windows Firewall is off, or a firewall rule lets every app out), a warning line appears at the bottom of the flyout.
 

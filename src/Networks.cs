@@ -60,6 +60,90 @@ namespace NetTrain
             return list;
         }
 
+        [System.Runtime.InteropServices.DllImport("iphlpapi.dll")]
+        static extern int GetBestInterface(uint destAddr, out uint bestIfIndex);
+
+        // The network your internet traffic goes over right now: the adapter Windows would use to reach
+        // the internet (GetBestInterface), named the way Windows names it (Wi-Fi name / SSID).
+        // Usage is counted against this. Returns null when there's no network at all.
+        public static Info Primary()
+        {
+            NetworkInterface best = null;
+            try
+            {
+                uint idx;
+                if (GetBestInterface(0x01010101 /* 1.1.1.1 */, out idx) == 0)
+                {
+                    foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())
+                    {
+                        try
+                        {
+                            var v4 = ni.GetIPProperties().GetIPv4Properties();
+                            if (v4 != null && v4.Index == idx) { best = ni; break; }
+                        }
+                        catch
+                        {
+                        }
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            if (best != null && IsTetherAdapter(best.Description ?? ""))
+                return new Info { Key = "tether:" + best.Description, Label = "USB tethering", IsTether = true };
+
+            // Match the adapter to its Network List Manager network to get the name Windows shows.
+            string firstInternet = null, first = null, match = null;
+            try
+            {
+                dynamic nlm = Activator.CreateInstance(Type.GetTypeFromCLSID(NetworkListManager));
+                object conns = nlm.GetNetworkConnections();
+                foreach (dynamic c in ComUtil.Enumerate(conns))
+                {
+                    try
+                    {
+                        bool connected = c.IsConnected;
+                        if (!connected) continue;
+                        string name = c.GetNetwork().GetName();
+                        if (string.IsNullOrEmpty(name)) continue;
+                        if (first == null) first = name;
+                        bool internet = c.IsConnectedToInternet;
+                        if (internet && firstInternet == null) firstInternet = name;
+                        string adapter = AdapterId(c);
+                        if (best != null && adapter != null && string.Equals(adapter, best.Id, StringComparison.OrdinalIgnoreCase)) match = name;
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            catch
+            {
+            }
+
+            string pick = match ?? firstInternet ?? first;
+            if (pick != null) return new Info { Key = "net:" + pick, Label = pick };
+            if (best != null) return new Info { Key = "adapter:" + best.Description, Label = best.Name };
+            return null;
+        }
+
+        static string AdapterId(dynamic connection)
+        {
+            try
+            {
+                object g = connection.GetAdapterId();
+                if (g is Guid) return ((Guid)g).ToString("B");
+                var s = g as string;
+                if (s != null) return Guid.Parse(s).ToString("B");
+            }
+            catch
+            {
+            }
+            return null;
+        }
+
         static bool IsTetherAdapter(string desc)
         {
             string[] markers = { "Apple Mobile Device Ethernet", "Remote NDIS", "RNDIS" };

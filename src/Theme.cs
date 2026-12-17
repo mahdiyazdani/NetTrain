@@ -169,6 +169,12 @@ namespace NetTrain
         public static void DrawText(Graphics g, string text, Font font, Rectangle r, Color color, TextFormatFlags flags)
         {
             Prepare(g);
+            // a box shorter than one line draws nothing at all in GDI+, so make sure a single line always fits
+            if ((flags & TextFormatFlags.WordBreak) == 0)
+            {
+                int line = (int)Math.Ceiling(font.GetHeight(g)) + 2;
+                if (r.Height < line) r = new Rectangle(r.X, r.Y, r.Width, line);
+            }
             using (var f = (StringFormat)tight.Clone())
             using (var b = new SolidBrush(color))
             {
@@ -200,6 +206,13 @@ namespace NetTrain
             int i = s.LastIndexOf(' ');
             number = s.Substring(0, i);
             unit = s.Substring(i + 1).ToUpperInvariant();
+        }
+
+        // "10 GB" rather than "10.0 GB" for round numbers (data limits)
+        public static string Compact(long b)
+        {
+            string s = Bytes(b);
+            return s.Replace(".0 ", " ");
         }
 
         public static string Bytes(long b)

@@ -330,6 +330,17 @@ namespace NetTrain
         }
 
         // Only real problems get a footer; there's no tip text.
+        string ShortPeriodLabel()
+        {
+            switch (Ctl.Period)
+            {
+                case Period.Live: return "Live";
+                case Period.Today: return "Today";
+                case Period.Month: return "Month";
+                default: return "Session";
+            }
+        }
+
         string FooterText(out Color color)
         {
             bool on = Ctl.ShownTripMode;
@@ -380,11 +391,33 @@ namespace NetTrain
             Size ns = Txt.MeasureText(g, num, bigFont, Size.Empty, np);
             Txt.DrawText(g, num, bigFont, new Point(S(Pad) - S(2), S(62)), t.Text, np);
             Size us = Txt.MeasureText(g, unit, unitFont, Size.Empty, np);
-            Txt.DrawText(g, unit, unitFont, new Point(S(Pad) + ns.Width + S(10), S(62) + ns.Height - us.Height - S(10)), t.Muted, np);
+            int unitY = S(62) + ns.Height - us.Height - S(10);
+            Txt.DrawText(g, unit, unitFont, new Point(S(Pad) + ns.Width + S(10), unitY), t.Muted, np);
+            Size rs = Txt.MeasureText(g, "0", periodFont, Size.Empty, np);
+            AppList.DrawRates(g, this, t, periodFont, downShown, upShown, Width - S(Pad), unitY + us.Height - rs.Height - S(1), k);
 
             // period picker (left) and total live speed (right)
             int py = S(130);
-            string label = PeriodLabel().ToUpperInvariant();
+            // period and network, e.g. "TODAY · MY HOTSPOT", with the whole row to itself
+            int maxLabel = Width - S(Pad) * 2 - S(30);
+
+            // data limit for the network being shown: "62% OF 10 GB/MO" on the right, and the divider fills up
+            var limit = Ctl.ViewNetwork != null ? Ctl.LimitFor(Ctl.ViewNetwork) : null;
+            double limitShare = -1;
+            if (limit != null && limit.Bytes > 0)
+            {
+                limitShare = Ctl.UsedForLimit(limit) / (double)limit.Bytes;
+                string lt = Math.Min(999, (int)Math.Floor(limitShare * 100)) + "% OF " + Fmt.Compact(limit.Bytes).ToUpperInvariant();
+                int ltw = Theme.MeasureTracked(g, lt, periodFont, 1.2f * k);
+                Theme.DrawTracked(g, lt, periodFont, Width - S(Pad) - ltw, py, limitShare >= 0.8 ? t.Accent : t.Muted, 1.2f * k);
+                maxLabel -= ltw + S(12);
+            }
+            // full period name if it fits, otherwise the short one, then shorten the network name
+            string label = (PeriodLabel() + "  \u00b7  " + Ctl.ViewNetworkLabel).ToUpperInvariant();
+            if (Theme.MeasureTracked(g, label, periodFont, 1.5f * k) > maxLabel)
+                label = (ShortPeriodLabel() + "  \u00b7  " + Ctl.ViewNetworkLabel).ToUpperInvariant();
+            while (label.Length > 8 && Theme.MeasureTracked(g, label, periodFont, 1.5f * k) > maxLabel)
+                label = label.Substring(0, label.Length - 4) + "...";
             int lw = Theme.DrawTracked(g, label, periodFont, S(Pad), py, t.Muted, 1.5f * k);
             Size ls = Txt.MeasureText(g, "A", periodFont, Size.Empty, np);
             int cx = S(Pad) + lw + S(10), cy = py + ls.Height / 2;
@@ -394,12 +427,18 @@ namespace NetTrain
                 g.DrawLines(pen, new[] { new Point(cx - S(3), cy + S(2)), new Point(cx, cy + S(5)), new Point(cx + S(3), cy + S(2)) });
             }
             periodRect = new Rectangle(S(Pad) - S(6), py - S(6), lw + S(26), ls.Height + S(12));
-            AppList.DrawRates(g, this, t, periodFont, downShown, upShown, Width - S(Pad), py, k);
 
-            // dotted divider
-            using (var b = new SolidBrush(t.Faint))
-                for (float x = S(Pad); x < Width - S(Pad); x += S(6))
-                    g.FillEllipse(b, x, S(HeaderH) - S(8), S(2), S(2));
+            // dotted divider; with a data limit it doubles as the progress line
+            using (var off = new SolidBrush(t.Faint))
+            using (var on = new SolidBrush(limitShare >= 0.8 ? t.Accent : t.Text))
+            {
+                float x0 = S(Pad), x1 = Width - S(Pad);
+                for (float x = x0; x < x1; x += S(6))
+                {
+                    bool lit = limitShare > 0 && (x - x0) / (x1 - x0) < limitShare;
+                    g.FillEllipse(lit ? on : off, x, S(HeaderH) - S(8), S(2), S(2));
+                }
+            }
 
             // footer: the undo bar, or a warning when something needs attention
             Color footColor;
@@ -416,7 +455,7 @@ namespace NetTrain
                 string undoLabel = undoText;
                 int maxW = ux - S(Pad) - S(16);
                 while (undoLabel.Length > 4 && Theme.MeasureTracked(g, undoLabel, periodFont, 1.5f * k) > maxW)
-                    undoLabel = undoLabel.Substring(0, undoLabel.Length - 2) + "\u2026";
+                    undoLabel = undoLabel.Substring(0, undoLabel.Length - 4) + "...";
                 Theme.DrawTracked(g, undoLabel, periodFont, S(Pad), fy, t.Muted, 1.5f * k);
                 // countdown as a shrinking dotted line above the bar
                 float left = (float)((undoUntil - DateTime.Now).TotalSeconds / UndoSeconds);
@@ -448,7 +487,7 @@ namespace NetTrain
             int maxText = right - left - padX * 2 - flagW - gap;
             string shown = text;
             while (shown.Length > 6 && Txt.MeasureText(g, shown, periodFont, Size.Empty, np).Width > maxText)
-                shown = shown.Substring(0, shown.Length - 2) + "\u2026"; // long IPv6 addresses
+                shown = shown.Substring(0, shown.Length - 4) + "..."; // long IPv6 addresses
             Size ts = Txt.MeasureText(g, shown, periodFont, Size.Empty, np);
             int w = padX * 2 + flagW + gap + ts.Width;
             int x = left + (right - left - w) / 2, y = toggleRect.Y + (toggleRect.Height - h) / 2;
@@ -522,7 +561,29 @@ namespace NetTrain
             AddPeriod(m, "This session", Period.Session, "Since NetTrain was last turned on (or started)");
             AddPeriod(m, "Today", Period.Today, null);
             AddPeriod(m, "This month", Period.Month, null);
+
+            // which network's usage to show
+            m.Items.Add(new ToolStripSeparator());
+            string current = Ctl.PrimaryNet != null ? Ctl.PrimaryNet.Label : "no network";
+            AddNetwork(m, "Current network (" + current + ")", "");
+            AddNetwork(m, "All networks", "*");
+            var known = Ctl.Usage.Networks();
+            if (known.Count > 0) m.Items.Add(new ToolStripSeparator());
+            foreach (var n in known) AddNetwork(m, n.Label, n.Key);
             return m;
+        }
+
+        void AddNetwork(ContextMenuStrip m, string text, string key)
+        {
+            var item = new ToolStripMenuItem(text) { Checked = string.Equals(Ctl.S.UsageNetwork, key, StringComparison.OrdinalIgnoreCase) };
+            item.Click += (s, e) =>
+            {
+                Ctl.S.UsageNetwork = key; // remembered for next time
+                try { Ctl.S.Save(); } catch { }
+                tray.RefreshNow();
+                Kick();
+            };
+            m.Items.Add(item);
         }
 
         void AddPeriod(ContextMenuStrip m, string text, Period p, string tip)
@@ -565,6 +626,21 @@ namespace NetTrain
 
             m.Items.Add(Toggle("Show my public IP", S_.ShowPublicIp,
                 () => { S_.ShowPublicIp = !S_.ShowPublicIp; tray.IpSettingChanged(); }));
+
+            m.Items.Add(new ToolStripSeparator());
+            var history = new ToolStripMenuItem("History...");
+            history.Click += (s, e) => tray.OpenHistory();
+            m.Items.Add(history);
+            var net = Ctl.PrimaryNet;
+            if (net != null)
+            {
+                var lim = Ctl.LimitFor(net.Key);
+                var limit = new ToolStripMenuItem((lim != null ? "Data limit on " : "Set a data limit for ") + "\"" + net.Label + "\"...");
+                limit.Click += (s, e) => tray.OpenLimit(net);
+                m.Items.Add(limit);
+                m.Items.Add(Toggle("Separate checked apps for \"" + net.Label + "\"", Ctl.HasOwnList(net.Key),
+                    () => { try { Ctl.SetOwnList(!Ctl.HasOwnList(net.Key)); } catch (Exception ex) { tray.ShowError("Couldn't switch the app list.", ex); } }));
+            }
 
             // all the on/off preferences in one place
             var settings = new ToolStripMenuItem("Settings");
@@ -629,6 +705,10 @@ namespace NetTrain
                 Kick();
             };
             m.Items.Add(always);
+
+            var domains = new ToolStripMenuItem("Domains...");
+            domains.Click += (s, e) => tray.OpenDomains(a.Path, a.Name);
+            m.Items.Add(domains);
 
             var folder = new ToolStripMenuItem("Show in folder");
             folder.Click += (s, e) =>
