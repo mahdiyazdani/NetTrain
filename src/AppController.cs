@@ -60,6 +60,7 @@ namespace NetTrain
         public void Init()
         {
             S = Settings.Load();
+            Period = S.Period;
             Usage.Load();
             TripAllow = new HashSet<string>(S.TripAllow, Cmp);
 

@@ -28,10 +28,11 @@ static class UT {
     Eq("ip: v6 prefix change notifies", PublicIp.IsBigChange(ip("2a02:8109:9c40::1", "DE"), ip("2a01:4f8:1::2", "DE")), true);
     Eq("ip: first lookup is quiet", PublicIp.IsBigChange(null, ip("94.156.65.86", "DE")), false);
     var dir = Path.Combine(Path.GetTempPath(), "ns-ut-" + Guid.NewGuid()); Settings.FolderOverride = dir; // never touches real settings
-    var s = new Settings(); s.TripAllow.Add(@"C:\a.exe"); s.TripNetworks.Add("net:Home"); s.AutoTether=false; s.SavedOutbound.Add(new SavedAction{Profile=2,Action=1}); s.Save();
+    var s = new Settings(); s.TripAllow.Add(@"C:\a.exe"); s.TripNetworks.Add("net:Home"); s.AutoTether=false; s.SavedOutbound.Add(new SavedAction{Profile=2,Action=1}); s.Period = Period.Today; s.Save();
     var l = Settings.Load();
     Eq("settings roundtrip allow", l.TripAllow.Count==1 && l.TripAllow[0]==@"C:\a.exe", true);
     Eq("settings roundtrip tether", l.AutoTether, false);
+    Eq("settings remembers the period", l.Period, Period.Today);
     Eq("settings roundtrip saved", l.SavedOutbound.Count==1 && l.SavedOutbound[0].Action==1, true);
     var u = new Usage(); u.Add(@"C:\a.exe", 100, 10); u.Add(@"C:\A.EXE", 50, 5); u.Save();
     Eq("usage session case-insensitive", u.For(Period.Session)[@"c:\a.exe"].Total, 165L);
