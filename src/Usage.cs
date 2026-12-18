@@ -191,6 +191,32 @@ namespace NetTrain
         }
 #endif
 
+        public List<string> NetworkKeys()
+        {
+            var keys = new HashSet<string>(session.Keys, Cmp);
+            foreach (var day in days.Values) foreach (var k in day.Keys) keys.Add(k);
+            return keys.ToList();
+        }
+
+        // Moves everything recorded under one network key to another (merging if both exist).
+        public void RenameNetwork(string from, string to, string label)
+        {
+            if (Cmp.Equals(from, to)) return;
+            Action<Dictionary<string, Dictionary<string, Amount>>> move = nets =>
+            {
+                Dictionary<string, Amount> apps;
+                if (!nets.TryGetValue(from, out apps)) return;
+                var target = Get(nets, to, NewApps);
+                MergeInto(target, apps);
+                nets.Remove(from);
+            };
+            move(session);
+            foreach (var day in days.Values) move(day);
+            labels.Remove(from);
+            if (label != null) labels[to] = label;
+            dirty = true;
+        }
+
         public void ResetSession()
         {
             session.Clear();

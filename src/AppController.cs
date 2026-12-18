@@ -764,6 +764,40 @@ namespace NetTrain
             }
         }
 
+        // Windows sometimes adds a number to a Wi-Fi's name ("ID97 2", "ID97 3"). Wi-Fi now goes by its SSID,
+        // so anything recorded or set up under a numbered name is folded into the plain one.
+        void MergeNumberedNames(Networks.Info wifi)
+        {
+            if (wifi == null || !wifi.IsWifi || string.IsNullOrEmpty(wifi.Ssid)) return;
+            var pattern = new Regex("^net:" + Regex.Escape(wifi.Ssid) + @"\s+\d+$", RegexOptions.IgnoreCase);
+            bool changed = false;
+
+            foreach (string key in Usage.NetworkKeys().Where(k => pattern.IsMatch(k)).ToList())
+            {
+                Usage.RenameNetwork(key, wifi.Key, wifi.Label);
+                changed = true;
+            }
+            for (int i = 0; i < S.TripNetworks.Count; i++)
+                if (pattern.IsMatch(S.TripNetworks[i])) { S.TripNetworks[i] = wifi.Key; changed = true; }
+            S.TripNetworks = S.TripNetworks.Distinct(Cmp).ToList();
+            foreach (var l in S.Limits.Where(l => pattern.IsMatch(l.Network ?? "")).ToList())
+            {
+                if (S.Limits.Any(x => Cmp.Equals(x.Network, wifi.Key))) S.Limits.Remove(l);
+                else l.Network = wifi.Key;
+                changed = true;
+            }
+            foreach (string key in netAllow.Keys.Where(k => pattern.IsMatch(k)).ToList())
+            {
+                HashSet<string> target;
+                if (!netAllow.TryGetValue(wifi.Key, out target)) netAllow[wifi.Key] = netAllow[key];
+                else target.UnionWith(netAllow[key]);
+                netAllow.Remove(key);
+                changed = true;
+            }
+            if (pattern.IsMatch(S.UsageNetwork ?? "")) { S.UsageNetwork = wifi.Key; changed = true; }
+            if (changed) { SaveAllowLists(); Usage.Save(); }
+        }
+
         // ---------- data limits ----------
 
         public DataLimit LimitFor(string network)
@@ -839,6 +873,7 @@ namespace NetTrain
             CurrentNets = Networks.Current();
             var allowBefore = TripAllow;
             try { PrimaryNet = Networks.Primary(); } catch { }
+            foreach (var n in CurrentNets) MergeNumberedNames(n);
             UpdateLocalAddresses();
             ApplyAllowChange(allowBefore, TripAllow); // a network with its own checked apps
             string sig = string.Join("|", CurrentNets.Select(n => n.Key).OrderBy(k => k).ToArray());

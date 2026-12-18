@@ -82,6 +82,16 @@ static class UT {
     ctl.PrimaryNet = new Networks.Info { Key = "net:Hotspot", Label = "Hotspot" };
     Eq("own list kept per network", ctl.TripAllow.Contains(@"C:\zoom.exe"), true);
     Eq("own list saved", ctl.S.NetworkAllow.Count, 1);
+    // Wi-Fi renamed by Windows with a number: usage merges back under the real name
+    Eq("strip number from network name", Networks.StripNumber("ID97 3"), "ID97");
+    Eq("keep names without a number", Networks.StripNumber("Home"), "Home");
+    var u3 = new Usage();
+    u3.Add("net:ID97 2", "ID97 2", @"C:\a.exe", 100, 0);
+    u3.Add("net:ID97 3", "ID97 3", @"C:\a.exe", 50, 0);
+    u3.RenameNetwork("net:ID97 2", "net:ID97", "ID97");
+    u3.RenameNetwork("net:ID97 3", "net:ID97", "ID97");
+    Eq("renamed networks merge", u3.For(Period.Today, "net:ID97")[@"C:\a.exe"].Total, 150L);
+    Eq("old names gone", u3.NetworkKeys().Count, 1);
     Directory.Delete(dir, true);
     Console.WriteLine(fails==0 ? "ALL PASS" : fails + " FAILED"); return fails;
   }

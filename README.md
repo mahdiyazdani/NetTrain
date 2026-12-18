@@ -32,7 +32,7 @@ Open it by clicking the train icon on the taskbar, or press **Ctrl+Alt+N** from 
 - **Each app:** live download (↓) and upload (↑) speed next to the name, and a dotted bar with the data it used. Right-click for the split between downloaded and uploaded.
 - **Public IP (top):** your public IP with a small country flag. Click it to copy. You get a notification when you move to a different network or country, for example when a VPN connects. Small shuffles within your ISP's block (`94.156.65.86` to `94.156.65.71`) just update quietly. Turn it off in the "⋯" menu.
 - **Blocked attempts:** while the switch is on, the tray icon flashes and the app's row pulses a red dot each time a blocked app tries to connect. Turn it off in "⋯ > Settings".
-- **Total, period and network:** data used, counted separately for each network (Wi-Fi name, or USB tethering). By default it shows the network you're on right now, so switching Wi-Fi switches the numbers too. Click the label to pick Live monitor (busiest apps right now at the top), This session (since you last turned it on), Today or This month, and to see All networks or any network you've used before. Your choices are remembered, and Today and This month survive restarts. If you're on Wi-Fi and Ethernet at the same time, usage counts toward whichever one Windows uses for internet traffic.
+- **Total, period and network:** data used, counted separately for each network (Wi-Fi name, or USB tethering). By default it shows the network you're on right now, so switching Wi-Fi switches the numbers too. Click the label to pick Live monitor (busiest apps right now at the top), This session (since you last turned it on), Today or This month, and to see All networks or any network you've used before. Your choices are remembered, and Today and This month survive restarts. If you're on Wi-Fi and Ethernet at the same time, usage counts toward whichever one Windows uses for internet traffic. Wi-Fi networks go by their real name (SSID), so it doesn't matter when Windows starts calling "ID97" "ID97 3". If Windows won't share the SSID (Windows 11 may want location access for that), NetTrain drops the number Windows added instead.
 - **Notifications:** a Windows notification each time it turns on or off, by hand or automatically. None while the flyout is open, since you can already see what changed. Turn them off in the "⋯" menu. Focus assist / Do not disturb can hide them.
 - **⋯ menu:**
   - Show all running apps (not only the ones using the network)
@@ -58,6 +58,8 @@ If something needs your attention (Windows Firewall is off, or a firewall rule l
 While the flyout is open it updates every second. Bars, numbers and rows animate smoothly. Rows don't reorder while your pointer is over the list, so nothing moves out from under a click.
 
 If you quit while it's on, it asks whether to turn it off first. If you leave it on, unchecked apps stay blocked until you open NetTrain and turn it off.
+
+**If something misbehaves:** unexpected errors are written to `C:\ProgramData\NetTrain\errors.log` instead of popping up a crash dialog. Include that file when reporting a bug.
 
 **If you lose internet and can't tell why:** "⋯ > Restore normal internet access". If the app won't open, run this in an admin terminal:
 

@@ -142,6 +142,10 @@ namespace NetTrain
                 using (var show = new EventWaitHandle(false, EventResetMode.AutoReset, ShowEventName, out created2, security))
                 using (var quit = new EventWaitHandle(false, EventResetMode.AutoReset, QuitEventName, out created2, security))
                 {
+                    // A tray app shouldn't throw a .NET crash dialog at you: log unexpected errors and keep going.
+                    Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+                    Application.ThreadException += (s, e) => LogError(e.Exception);
+                    AppDomain.CurrentDomain.UnhandledException += (s, e) => LogError(e.ExceptionObject as Exception);
                     Application.Run(new TrayContext(tray, show, quit));
                 }
                 GC.KeepAlive(mutex);
@@ -163,6 +167,24 @@ namespace NetTrain
             catch
             {
                 return false;
+            }
+        }
+
+        // C:\ProgramData\NetTrain\errors.log, kept to the last ~200 KB
+        public static void LogError(Exception e)
+        {
+            if (e == null) return;
+            try
+            {
+                System.IO.Directory.CreateDirectory(Settings.Folder);
+                string path = System.IO.Path.Combine(Settings.Folder, "errors.log");
+                if (System.IO.File.Exists(path) && new System.IO.FileInfo(path).Length > 200 * 1024)
+                    System.IO.File.Delete(path);
+                System.IO.File.AppendAllText(path, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "  " +
+                    System.Reflection.Assembly.GetExecutingAssembly().GetName().Version + "\r\n" + e + "\r\n\r\n");
+            }
+            catch
+            {
             }
         }
 

@@ -47,6 +47,8 @@ namespace NetTrain
 
             MakeTrayIcons();
             SystemEvents.UserPreferenceChanged += OnThemeChanged;
+            // Restart/shutdown/sign-out doesn't send the normal quit, so save usage as Windows ends the session.
+            SystemEvents.SessionEnding += OnSessionEnding;
 
             Menus.Init(Theme.Detect());
             var menu = Menus.New();
@@ -89,7 +91,7 @@ namespace NetTrain
             };
             netTimer = new System.Windows.Forms.Timer { Interval = 10000 };
             netTimer.Tick += (s, e) => CheckNetworks();
-            saveTimer = new System.Windows.Forms.Timer { Interval = 60000 };
+            saveTimer = new System.Windows.Forms.Timer { Interval = 30000 };
             saveTimer.Tick += (s, e) => Ctl.Usage.Save();
 
             // Windows creates the icon's settings entry a moment after the icon first appears, so retry for a minute.
@@ -217,16 +219,20 @@ namespace NetTrain
         Icon[] flashFrames;
         int flashStep = -1;
 
+        Icon[] flashing; // the frames of the flash in progress (a theme change can't swap them mid-flash)
+
         void FlashTray()
         {
             if (flashStep >= 0 || !Ctl.S.TripMode) return; // one flash at a time
             if (flashFrames == null)
             {
                 int size = Math.Max(16, SystemInformation.SmallIconSize.Width);
-                flashFrames = new Icon[5];
+                var frames = new Icon[5];
                 for (int i = 0; i < 5; i++)
-                    flashFrames[i] = Icons.Make(Anim.Mix(TrayGlyph, Icons.On, i / 4f), size, Color.Empty); // normal -> red
+                    frames[i] = Icons.Make(Anim.Mix(TrayGlyph, Icons.On, i / 4f), size, Color.Empty); // normal -> red
+                flashFrames = frames;
             }
+            flashing = flashFrames;
             if (flashTimer == null)
             {
                 flashTimer = new System.Windows.Forms.Timer { Interval = 40 };
@@ -234,8 +240,16 @@ namespace NetTrain
                 {
                     // two red pulses: quick fade in, hold, fade out, short gap, again
                     int[] seq = { 2, 4, 4, 4, 4, 4, 3, 2, 1, 0, 0, 0, 2, 4, 4, 4, 4, 4, 3, 2, 1, 0 };
-                    if (flashStep >= seq.Length) { flashTimer.Stop(); flashStep = -1; UpdateTray(); return; }
-                    tray.Icon = flashFrames[seq[flashStep++]];
+                    var frames = flashing;
+                    if (frames == null || flashStep < 0 || flashStep >= seq.Length || quitting)
+                    {
+                        flashTimer.Stop();
+                        flashStep = -1;
+                        if (!quitting) UpdateTray();
+                        return;
+                    }
+                    try { tray.Icon = frames[seq[flashStep++]]; }
+                    catch { flashTimer.Stop(); flashStep = -1; }
                 };
             }
             flashStep = 0;
@@ -245,6 +259,11 @@ namespace NetTrain
         // TripMode-style tray icon: a monochrome train in the taskbar's colour. Full strength when on,
         // dimmed when off, and it flashes red when a blocked app tries to connect.
         Color TrayGlyph { get { return Icons.TaskbarIsLight() ? Color.FromArgb(28, 28, 28) : Color.White; } }
+
+        void OnSessionEnding(object sender, SessionEndingEventArgs e)
+        {
+            try { Ctl.Usage.Save(); } catch { }
+        }
 
         void MakeTrayIcons()
         {
@@ -522,6 +541,7 @@ namespace NetTrain
         {
             quitting = true;
             SystemEvents.UserPreferenceChanged -= OnThemeChanged;
+            SystemEvents.SessionEnding -= OnSessionEnding;
             NetworkChange.NetworkAddressChanged -= OnAddressChanged;
             if (ipTimer != null) ipTimer.Stop();
             pinTimer.Stop();

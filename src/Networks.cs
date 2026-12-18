@@ -15,6 +15,8 @@ namespace NetTrain
             public string Key;
             public string Label;
             public bool IsTether;
+            public bool IsWifi;
+            public string Ssid;
         }
 
         // Network List Manager gives the same names Windows shows in the network flyout
@@ -26,22 +28,8 @@ namespace NetTrain
         {
             var list = new List<Info>();
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            try
-            {
-                dynamic nlm = Activator.CreateInstance(Type.GetTypeFromCLSID(NetworkListManager));
-                object nets = nlm.GetNetworks(NLM_ENUM_NETWORK_CONNECTED);
-                foreach (dynamic net in ComUtil.Enumerate(nets))
-                {
-                    string name = net.GetName();
-                    if (!string.IsNullOrEmpty(name) && seen.Add("net:" + name))
-                        list.Add(new Info { Key = "net:" + name, Label = name });
-                }
-            }
-            catch
-            {
-                // NLM unavailable: we just won't offer per-network auto-switching.
-            }
+            foreach (var c in Connections())
+                if (c.Info != null && seen.Add(c.Info.Key)) list.Add(c.Info);
 
             try
             {
@@ -56,8 +44,133 @@ namespace NetTrain
             catch
             {
             }
-
             return list;
+        }
+
+        // ---------- naming: Wi-Fi networks go by their real name (SSID) ----------
+        // Windows' own network names get a number added when it sees the same Wi-Fi a little differently
+        // ("ID97" becomes "ID97 2", then "ID97 3"), which would split usage into separate networks.
+
+        class Conn
+        {
+            public string AdapterId;
+            public bool Internet;
+            public Info Info;
+        }
+
+        static List<Conn> Connections()
+        {
+            var result = new List<Conn>();
+            Dictionary<string, NetworkInterface> adapters = new Dictionary<string, NetworkInterface>(StringComparer.OrdinalIgnoreCase);
+            try { foreach (var ni in NetworkInterface.GetAllNetworkInterfaces()) adapters[ni.Id] = ni; } catch { }
+            var ssids = WlanSsids();
+            try
+            {
+                dynamic nlm = Activator.CreateInstance(Type.GetTypeFromCLSID(NetworkListManager));
+                object conns = nlm.GetNetworkConnections();
+                foreach (dynamic c in ComUtil.Enumerate(conns))
+                {
+                    try
+                    {
+                        bool connected = c.IsConnected;
+                        if (!connected) continue;
+                        string name = c.GetNetwork().GetName();
+                        if (string.IsNullOrEmpty(name)) continue;
+                        string adapter = AdapterId(c);
+                        NetworkInterface ni = null;
+                        if (adapter != null) adapters.TryGetValue(adapter, out ni);
+                        bool wifi = ni != null && ni.NetworkInterfaceType == NetworkInterfaceType.Wireless80211;
+                        string ssid = null;
+                        if (wifi && adapter != null) ssids.TryGetValue(adapter, out ssid);
+                        if (wifi && string.IsNullOrEmpty(ssid)) ssid = StripNumber(name);
+                        string label = wifi ? ssid : name;
+                        bool internet = c.IsConnectedToInternet;
+                        result.Add(new Conn
+                        {
+                            AdapterId = adapter,
+                            Internet = internet,
+                            Info = new Info { Key = "net:" + label, Label = label, IsWifi = wifi, Ssid = wifi ? ssid : null }
+                        });
+                    }
+                    catch
+                    {
+                    }
+                }
+            }
+            catch
+            {
+            }
+            return result;
+        }
+
+        // "ID97 3" -> "ID97" (only used for Wi-Fi when Windows won't tell us the SSID)
+        public static string StripNumber(string name)
+        {
+            var m = System.Text.RegularExpressions.Regex.Match(name ?? "", @"^(.*\S)\s+\d+$");
+            return m.Success ? m.Groups[1].Value : name;
+        }
+
+        [System.Runtime.InteropServices.DllImport("wlanapi.dll")]
+        static extern int WlanOpenHandle(int clientVersion, IntPtr reserved, out int negotiated, out IntPtr handle);
+        [System.Runtime.InteropServices.DllImport("wlanapi.dll")]
+        static extern int WlanCloseHandle(IntPtr handle, IntPtr reserved);
+        [System.Runtime.InteropServices.DllImport("wlanapi.dll")]
+        static extern int WlanEnumInterfaces(IntPtr handle, IntPtr reserved, out IntPtr list);
+        [System.Runtime.InteropServices.DllImport("wlanapi.dll")]
+        static extern int WlanQueryInterface(IntPtr handle, ref Guid iface, int opCode, IntPtr reserved, out int size, out IntPtr data, IntPtr valueType);
+        [System.Runtime.InteropServices.DllImport("wlanapi.dll")]
+        static extern void WlanFreeMemory(IntPtr memory);
+
+        // adapter GUID ("{...}") -> SSID of the Wi-Fi it's connected to. Empty if Windows won't say
+        // (Windows 11 may require location access for this) or there's no Wi-Fi.
+        static Dictionary<string, string> WlanSsids()
+        {
+            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            IntPtr handle = IntPtr.Zero, list = IntPtr.Zero;
+            try
+            {
+                int negotiated;
+                if (WlanOpenHandle(2, IntPtr.Zero, out negotiated, out handle) != 0) return result;
+                if (WlanEnumInterfaces(handle, IntPtr.Zero, out list) != 0) return result;
+                int count = System.Runtime.InteropServices.Marshal.ReadInt32(list, 0);
+                for (int i = 0; i < count; i++)
+                {
+                    IntPtr item = IntPtr.Add(list, 8 + i * 532); // WLAN_INTERFACE_INFO
+                    var bytes = new byte[16];
+                    System.Runtime.InteropServices.Marshal.Copy(item, bytes, 0, 16);
+                    var guid = new Guid(bytes);
+                    int size;
+                    IntPtr data;
+                    if (WlanQueryInterface(handle, ref guid, 7 /* current_connection */, IntPtr.Zero, out size, out data, IntPtr.Zero) != 0) continue;
+                    try
+                    {
+                        // WLAN_CONNECTION_ATTRIBUTES: profile name @8 (WCHAR[256]), DOT11_SSID @520 (length, 32 bytes)
+                        int len = System.Runtime.InteropServices.Marshal.ReadInt32(data, 520);
+                        string ssid = null;
+                        if (len > 0 && len <= 32)
+                        {
+                            var raw = new byte[len];
+                            System.Runtime.InteropServices.Marshal.Copy(IntPtr.Add(data, 524), raw, 0, len);
+                            ssid = System.Text.Encoding.UTF8.GetString(raw);
+                        }
+                        if (string.IsNullOrEmpty(ssid)) ssid = System.Runtime.InteropServices.Marshal.PtrToStringUni(IntPtr.Add(data, 8));
+                        if (!string.IsNullOrEmpty(ssid)) result[guid.ToString("B")] = ssid;
+                    }
+                    finally
+                    {
+                        WlanFreeMemory(data);
+                    }
+                }
+            }
+            catch
+            {
+            }
+            finally
+            {
+                if (list != IntPtr.Zero) try { WlanFreeMemory(list); } catch { }
+                if (handle != IntPtr.Zero) try { WlanCloseHandle(handle, IntPtr.Zero); } catch { }
+            }
+            return result;
         }
 
         [System.Runtime.InteropServices.DllImport("iphlpapi.dll")]
@@ -94,37 +207,16 @@ namespace NetTrain
             if (best != null && IsTetherAdapter(best.Description ?? ""))
                 return new Info { Key = "tether:" + best.Description, Label = "USB tethering", IsTether = true };
 
-            // Match the adapter to its Network List Manager network to get the name Windows shows.
-            string firstInternet = null, first = null, match = null;
-            try
+            // Match the adapter to its network (Wi-Fi by SSID, see Connections()).
+            Conn match = null, firstInternet = null, first = null;
+            foreach (var c in Connections())
             {
-                dynamic nlm = Activator.CreateInstance(Type.GetTypeFromCLSID(NetworkListManager));
-                object conns = nlm.GetNetworkConnections();
-                foreach (dynamic c in ComUtil.Enumerate(conns))
-                {
-                    try
-                    {
-                        bool connected = c.IsConnected;
-                        if (!connected) continue;
-                        string name = c.GetNetwork().GetName();
-                        if (string.IsNullOrEmpty(name)) continue;
-                        if (first == null) first = name;
-                        bool internet = c.IsConnectedToInternet;
-                        if (internet && firstInternet == null) firstInternet = name;
-                        string adapter = AdapterId(c);
-                        if (best != null && adapter != null && string.Equals(adapter, best.Id, StringComparison.OrdinalIgnoreCase)) match = name;
-                    }
-                    catch
-                    {
-                    }
-                }
+                if (first == null) first = c;
+                if (c.Internet && firstInternet == null) firstInternet = c;
+                if (best != null && c.AdapterId != null && string.Equals(c.AdapterId, best.Id, StringComparison.OrdinalIgnoreCase)) match = c;
             }
-            catch
-            {
-            }
-
-            string pick = match ?? firstInternet ?? first;
-            if (pick != null) return new Info { Key = "net:" + pick, Label = pick };
+            var pick = match ?? firstInternet ?? first;
+            if (pick != null) return pick.Info;
             if (best != null) return new Info { Key = "adapter:" + best.Description, Label = best.Name };
             return null;
         }
