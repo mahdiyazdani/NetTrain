@@ -43,7 +43,12 @@ namespace NetTrain
                     "NetTrain", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             Traffic.Start(); // data usage; the app still works if this fails
-            Ctl.BlockedAttempt += path => { FlashTray(); popup.PulseRow(path); };
+            Ctl.BlockedAttempt += path =>
+            {
+                FlashTray();
+                if (popup.Visible) popup.RefreshView(); // move it to the top (animated)
+                popup.PulseRow(path);
+            };
 
             MakeTrayIcons();
             SystemEvents.UserPreferenceChanged += OnThemeChanged;

@@ -158,6 +158,15 @@ namespace NetTrain
         // ---------- blocked-attempt flashing ----------
 
         public event Action<string> BlockedAttempt; // app path; raised on the UI thread
+
+        // When each app last tried to connect and was blocked; the flyout lists recent ones first.
+        public readonly Dictionary<string, DateTime> LastBlocked = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        public static readonly TimeSpan RecentBlock = TimeSpan.FromMinutes(2);
+
+        public bool RecentlyBlocked(string path, out DateTime when)
+        {
+            return LastBlocked.TryGetValue(path, out when) && DateTime.Now - when < RecentBlock;
+        }
         SynchronizationContext uiContext;
         bool watching;
 
@@ -199,6 +208,7 @@ namespace NetTrain
                 if (!S.TripMode) return;
                 string path = PathFor(pid);
                 if (path == null || IsProtected(path)) return; // Windows services retry constantly; don't flash for them
+                LastBlocked[path] = DateTime.Now;
                 if (BlockedAttempt != null) BlockedAttempt(path);
             }, null);
         }

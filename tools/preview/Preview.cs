@@ -68,7 +68,9 @@ namespace NetTrain
             var mid = Snap(popup);
 
             c.Period = Period.Live;
+            c.LastBlocked[@"C:\Dropbox\Dropbox.exe"] = DateTime.Now; // just tried to connect
             popup.RefreshView();
+            ((AppList)popup.Controls[0]).Pulse(@"C:\Dropbox\Dropbox.exe");
             Settle(popup, list, 1f);
             var on = Snap(popup);
 

@@ -268,10 +268,17 @@ namespace NetTrain
                          || Ctl.AlwaysBlocked.Contains(a.Path) || Ctl.TripAllow.Contains(a.Path)
                          || Ctl.S.ExtraApps.Contains(a.Path, cmp)
                          || (!Ctl.S.ShowOnlyNetworkApps && a.Running))
-                .OrderByDescending(a => Ctl.Period == Period.Live ? a.DownRate + a.UpRate : 0)
+                .OrderByDescending(a => RecentBlockTicks(a.Path)) // apps that were just blocked first, newest on top
+                .ThenByDescending(a => Ctl.Period == Period.Live ? a.DownRate + a.UpRate : 0)
                 .ThenByDescending(a => a.Bytes)
                 .ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
+        }
+
+        long RecentBlockTicks(string path)
+        {
+            DateTime when;
+            return Ctl.RecentlyBlocked(path, out when) ? when.Ticks : 0;
         }
 
         public void RefreshView()
