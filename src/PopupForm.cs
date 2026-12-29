@@ -268,11 +268,21 @@ namespace NetTrain
                          || Ctl.AlwaysBlocked.Contains(a.Path) || Ctl.TripAllow.Contains(a.Path)
                          || Ctl.S.ExtraApps.Contains(a.Path, cmp)
                          || (!Ctl.S.ShowOnlyNetworkApps && a.Running))
-                .OrderByDescending(a => RecentBlockTicks(a.Path)) // apps that were just blocked first, newest on top
-                .ThenByDescending(a => Ctl.Period == Period.Live ? a.DownRate + a.UpRate : 0)
+                // 1. allowed apps moving data right now, 2. blocked apps that keep trying, 3. the rest
+                .OrderBy(a => Tier(a))
+                .ThenByDescending(a => Tier(a) == 0 ? a.DownRate + a.UpRate : 0)   // busiest first
+                .ThenByDescending(a => Tier(a) == 1 ? RecentBlockTicks(a.Path) : 0) // latest attempt first
                 .ThenByDescending(a => a.Bytes)
                 .ThenBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ToList();
+        }
+
+        int Tier(AppEntry a)
+        {
+            if (Ctl.IsAllowed(a) && Ctl.RecentlyActive(a.Path)) return 0;
+            DateTime when;
+            if (Ctl.RecentlyBlocked(a.Path, out when)) return 1;
+            return 2;
         }
 
         long RecentBlockTicks(string path)

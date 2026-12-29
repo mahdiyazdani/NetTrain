@@ -163,6 +163,18 @@ namespace NetTrain
         public readonly Dictionary<string, DateTime> LastBlocked = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
         public static readonly TimeSpan RecentBlock = TimeSpan.FromMinutes(2);
 
+        // When each allowed app last moved data. It counts as "active" for a few seconds after, so a browser
+        // pausing between page loads doesn't bounce down the list and back.
+        public readonly Dictionary<string, DateTime> LastActive = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        public const double ActiveRate = 512; // bytes/s
+        public static readonly TimeSpan ActiveHold = TimeSpan.FromSeconds(10);
+
+        public bool RecentlyActive(string path)
+        {
+            DateTime when;
+            return LastActive.TryGetValue(path, out when) && DateTime.Now - when < ActiveHold;
+        }
+
         public bool RecentlyBlocked(string path, out DateTime when)
         {
             return LastBlocked.TryGetValue(path, out when) && DateTime.Now - when < RecentBlock;
@@ -296,6 +308,7 @@ namespace NetTrain
                 if (usage.TryGetValue(a.Path, out am)) { a.Down = am.Down; a.Up = am.Up; a.Bytes = am.Total; }
                 double[] r;
                 if (rates.TryGetValue(a.Path, out r)) { a.DownRate = r[0]; a.UpRate = r[1]; }
+                if (a.DownRate + a.UpRate >= ActiveRate && IsAllowed(a)) LastActive[a.Path] = DateTime.Now;
             }
             Apps = apps;
 
